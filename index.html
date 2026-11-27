@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#07040f" />
+    <meta name="description" content="GRAVITY BREAK — a cyberpunk pixel-art action platformer about bending gravity." />
+    <title>GRAVITY BREAK</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' fill='%2307040f'/%3E%3Crect x='3' y='2' width='10' height='3' fill='%2355ffff'/%3E%3Crect x='3' y='11' width='10' height='3' fill='%23ff4fd8'/%3E%3Crect x='7' y='5' width='2' height='6' fill='%23f4f1ff'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <div id="stage">
+        <canvas id="game" width="480" height="270" aria-label="Game view"></canvas>
+
+        <!-- Touch controls (shown on touch devices or when enabled in Settings) -->
+        <div id="touch" class="hidden" aria-hidden="true">
+          <div class="pad">
+            <button data-act="up" class="t-up">▲</button>
+            <button data-act="left" class="t-left">◀</button>
+            <button data-act="right" class="t-right">▶</button>
+            <button data-act="down" class="t-down">▼</button>
+          </div>
+          <div class="acts">
+            <button data-act="sprint" class="t-sprint">RUN</button>
+            <button data-act="gravity" class="t-grav">GRAV</button>
+            <button data-act="grapple" class="t-hook">HOOK</button>
+            <button data-act="shot" class="t-shot">SHOT</button>
+            <button data-act="melee" class="t-atk">ATK</button>
+            <button data-act="dash" class="t-dash">DASH</button>
+            <button data-act="jump" class="t-jump">JUMP</button>
+          </div>
+          <button data-act="pause" class="t-pause" aria-label="Pause">II</button>
+        </div>
+
+        <!-- Dialogue box -->
+        <div id="dialog" class="hidden" role="dialog" aria-live="polite">
+          <div class="who"></div>
+          <div class="text"></div>
+          <div class="hint">SPACE / ENTER / TAP to continue · ESC to skip</div>
+        </div>
+
+        <!-- Menu screens (one visible at a time) -->
+        <div id="screens"></div>
+      </div>
+    </div>
+    <noscript>GRAVITY BREAK needs JavaScript enabled.</noscript>
+    <script type="module" src="js/main.js"></script>
+  </body>
+</html>

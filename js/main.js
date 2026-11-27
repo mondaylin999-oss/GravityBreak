@@ -1,0 +1,600 @@
+import { FIXED_DT, VIEW_W, VIEW_H } from "./config.js";
+import { GameScene } from "./game/scene.js";
+import { Renderer } from "./render/renderer.js";
+import { AudioSystem } from "./audio/audio.js";
+import { Input, keyLabel } from "./input/input.js";
+import { SaveManager } from "./save.js";
+import { getLevel, nextLevelId, WORLDS, levelsOfWorld } from "./levels/levelManager.js";
+import * as Screens from "./ui/screens.js";
+import { drawWorldMap, pathBetween, MAP_NODES } from "./render/worldmap.js";
+import { parseLevel } from "./levels/format.js";
+import { LEVELS } from "./levels/levelManager.js";
+
+/*
+ * Game shell: owns the loop, the current scene, menus, dialogue and persistence.
+ * Simulation runs at a fixed 120 Hz timestep (accumulator); rendering happens once per animation frame.
+ */
+
+const ABILITY_TEXT = {
+  doubleJump: ["DOUBLE JUMP", "PRESS JUMP AGAIN IN MID-AIR"],
+  dash: ["DASH", "PRESS F TO DASH - BREAKS CRATES, PASSES ENEMIES"],
+  gravity: ["GRAVITY SWITCH", "PRESS G TO REVERSE GRAVITY"],
+  shot: ["ENERGY SHOT", "PRESS K TO FIRE - COSTS ENERGY"],
+  grapple: ["GRAPPLE", "PRESS E NEAR A GLOWING ANCHOR"],
+};
+
+const MUSIC_FOR_WORLD = { 1: "city", 2: "lab", 3: "collapse", 4: "inferno", 5: "core" };
+
+class Game {
+  constructor() {
+    this.canvas = document.getElementById("game");
+    this.stage = document.getElementById("stage");
+    this.screensEl = document.getElementById("screens");
+    this.dialogEl = document.getElementById("dialog");
+    this.touchEl = document.getElementById("touch");
+    this.save = new SaveManager();
+    this.audio = new AudioSystem();
+    this.input = new Input(window);
+    if (this.save.data.settings.bindings) this.input.setBindings(this.save.data.settings.bindings);
+    this.renderer = new Renderer(this.canvas);
+    this.state = "boot"; // boot | menu | playing | paused | dialog | results
+    this.scene = null;
+    this.acc = 0;
+    this.last = performance.now();
+    this.menuCam = 0;
+    this.menuTheme = 1;
+    this.dialog = null;
+    this.fps = { frames: 0, time: 0, value: 60 };
+    this.isTouch = matchMedia("(pointer: coarse)").matches || "ontouchstart" in window;
+    this.applySettings();
+    this.setupTouch();
+    this.setupKeys();
+    window.addEventListener("resize", () => this.fit());
+    document.addEventListener("fullscreenchange", () => this.fit());
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden && this.state === "playing") this.pause();
+    });
+    this.fit();
+    this.show("boot");
+    requestAnimationFrame((t) => this.frame(t));
+  }
+
+  /* ------------------------------------------------------------------ layout */
+  fit() {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    let s = Math.min(w / VIEW_W, h / VIEW_H);
+    if (s >= 1) s = Math.max(1, Math.floor(s * 4) / 4); // quarter steps keep pixels even-ish
+    this.stage.style.transform = `scale(${s})`;
+    this.scale = s;
+  }
+
+  toggleFullscreen() {
+    const el = document.documentElement;
+    if (!document.fullscreenElement) (el.requestFullscreen ? el.requestFullscreen() : Promise.reject()).catch(() => this.toast("FULLSCREEN NOT AVAILABLE"));
+    else document.exitFullscreen();
+    setTimeout(() => this.state !== "playing" && this.currentScreenName === "settings" && this.show("settings", this.screenFrom), 150);
+  }
+
+  applySettings() {
+    const S = this.save.data.settings;
+    this.audio.applySettings({ master: S.master, music: S.music, sfx: S.sfx, muted: S.muted });
+    this.renderer.setQuality(S.graphics);
+    if (this.scene) {
+      this.scene.settings.screenShake = S.screenShake;
+      this.scene.particles.scale = S.graphics === "low" ? 0.5 : S.graphics === "medium" ? 0.8 : 1;
+    }
+    this.updateTouchVisibility();
+  }
+
+  updateTouchVisibility() {
+    const S = this.save.data.settings;
+    const want = S.touch === "on" || (S.touch === "auto" && this.isTouch);
+    this.touchEl.classList.toggle("hidden", !(want && this.state === "playing"));
+  }
+
+  rebind(action, slot, code) {
+    this.save.data.settings.bindings = this.input.rebind(action, slot, code);
+    this.save.save();
+    this.audio.play("uiSelect");
+  }
+
+  toast(text) {
+    this.renderer.toast(text);
+  }
+
+  /* ------------------------------------------------------------------ input wiring */
+  setupKeys() {
+    window.addEventListener("keydown", (e) => {
+      if (this.state === "boot") {
+        e.preventDefault();
+        this.boot();
+        return;
+      }
+      if (this.input.captureNext) return;
+      if (this.state === "dialog") {
+        if (["Space", "Enter", "NumpadEnter", "KeyJ"].includes(e.code)) {
+          e.preventDefault();
+          this.advanceDialog();
+        } else if (e.code === "Escape") this.endDialog();
+        return;
+      }
+      if (this.state === "menu" || this.state === "paused" || this.state === "results") this.menuKey(e);
+    });
+    this.dialogEl.addEventListener("click", () => this.advanceDialog());
+    // Every menu button gets a hover blip and a click sound (back/cancel buttons sound different).
+    let hovered = null;
+    this.screensEl.addEventListener("pointerover", (e) => {
+      const b = e.target.closest("button");
+      if (b && b !== hovered && !b.disabled) {
+        hovered = b;
+        this.audio.play("uiHover");
+      } else if (!b) hovered = null;
+    });
+    this.screensEl.addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b || b.disabled) return;
+      const t = b.textContent.trim().toUpperCase();
+      this.audio.play(/^(BACK|CANCEL|QUIT|MENU|STORY MENU)/.test(t) ? "uiBack" : "uiClick");
+    }, true);
+    window.addEventListener("pointerdown", () => this.audio.unlock(), { once: false });
+  }
+
+  menuKey(e) {
+    if (e.target && e.target.tagName === "INPUT" && e.target.type !== "range") return;
+    if (this.currentScreenName === "story" && this.state === "menu") {
+      const k = e.code;
+      if (["ArrowRight", "KeyD", "ArrowDown", "KeyS"].includes(k)) this.mapStep(1);
+      else if (["ArrowLeft", "KeyA", "ArrowUp", "KeyW"].includes(k)) this.mapStep(-1);
+      else if (["Enter", "NumpadEnter", "Space", "KeyJ"].includes(k)) this.mapPlay();
+      else if (k === "Escape") {
+        this.audio.play("uiBack");
+        this.show("main");
+      } else return;
+      e.preventDefault();
+      return;
+    }
+    const screen = this.screensEl.firstElementChild;
+    if (!screen) return;
+    const buttons = [...screen.querySelectorAll("button:not([disabled])")].filter((b) => b.offsetParent !== null);
+    const i = buttons.indexOf(document.activeElement);
+    if (["ArrowDown", "ArrowRight", "KeyS"].includes(e.code) && !(e.target?.type === "range" && e.code === "ArrowRight")) {
+      if (e.target?.type === "range") return;
+      e.preventDefault();
+      buttons[(i + 1 + buttons.length) % buttons.length]?.focus();
+      this.audio.play("uiMove");
+    } else if (["ArrowUp", "ArrowLeft", "KeyW"].includes(e.code)) {
+      if (e.target?.type === "range") return;
+      e.preventDefault();
+      buttons[(i - 1 + buttons.length) % buttons.length]?.focus();
+      this.audio.play("uiMove");
+    } else if (e.code === "Escape" || (e.code === "KeyP" && this.state === "paused")) {
+      e.preventDefault();
+      if (this.screenBack) {
+        this.audio.play("uiBack");
+        this.screenBack();
+      }
+    } else if (e.code === "Enter" || e.code === "Space") {
+      if (document.activeElement && document.activeElement.tagName === "BUTTON") {
+        e.preventDefault();
+        document.activeElement.click();
+      }
+    }
+  }
+
+  setupTouch() {
+    for (const b of this.touchEl.querySelectorAll("button[data-act]")) {
+      const act = b.dataset.act;
+      const on = (e) => {
+        e.preventDefault();
+        this.audio.unlock();
+        if (act === "pause") {
+          if (this.state === "playing") this.pause();
+          return;
+        }
+        b.classList.add("on");
+        this.input.setTouch(act, true);
+      };
+      const off = (e) => {
+        e.preventDefault();
+        b.classList.remove("on");
+        this.input.setTouch(act, false);
+      };
+      b.addEventListener("pointerdown", on);
+      b.addEventListener("pointerup", off);
+      b.addEventListener("pointercancel", off);
+      b.addEventListener("pointerleave", off);
+    }
+  }
+
+  /* ------------------------------------------------------------------ screens */
+  show(name, arg) {
+    const builders = {
+      boot: Screens.bootScreen,
+      main: Screens.mainMenu,
+      story: Screens.storyMenu,
+      endless: Screens.endlessMenu,
+      settings: Screens.settingsScreen,
+      controls: Screens.controlsScreen,
+      credits: Screens.creditsScreen,
+      pause: Screens.pauseScreen,
+      results: Screens.resultsScreen,
+      gameOver: Screens.gameOverScreen,
+      victory: Screens.victoryScreen,
+    };
+    const fromPause = arg === "pause";
+    if (name !== "boot" && name !== "pause" && !fromPause && name !== "results" && name !== "gameOver") {
+      if (this.state !== "menu") {
+        this.state = "menu";
+        this.scene = null;
+      }
+      this.audio.playMusic(name === "victory" ? "victory" : "menu");
+    }
+    if (name === "pause" || fromPause) this.state = "paused";
+    if (name === "results" || name === "gameOver") this.state = "results";
+    this.updateTouchVisibility();
+    if (name === "story") this.syncMap();
+    const scr = builders[name](this, arg);
+    this.currentScreenName = name;
+    this.screenFrom = arg;
+    this.screenBack = scr.back || null;
+    this.screensEl.innerHTML = "";
+    this.screensEl.appendChild(scr.el);
+    const first = scr.el.querySelector("button:not([disabled])");
+    if (first && name !== "boot") setTimeout(() => first.focus({ preventScroll: true }), 0);
+  }
+
+  hideScreens() {
+    this.screensEl.innerHTML = "";
+    this.screenBack = null;
+    this.currentScreenName = null;
+  }
+
+  boot() {
+    if (this.state !== "boot") return;
+    this.audio.unlock();
+    this.audio.play("uiSelect");
+    this.state = "menu";
+    this.show("main");
+  }
+
+  /* ------------------------------------------------------------------ world map */
+  mapState() {
+    const P = this.save.data.progress;
+    if (!this.map) {
+      const start = P.unlocked.includes(P.lastLevel) ? P.lastLevel : P.unlocked[P.unlocked.length - 1] || "1-1";
+      const n = MAP_NODES[start];
+      this.map = { selected: start, at: start, kai: { x: n.x, y: n.y, facing: 1, walking: false }, path: [] };
+    }
+    return this.map;
+  }
+
+  /** After finishing or resetting progress, place Kai on the most recent level. */
+  syncMap() {
+    const P = this.save.data.progress;
+    const m = this.mapState();
+    const target = P.unlocked.includes(P.lastLevel) ? P.lastLevel : P.unlocked[P.unlocked.length - 1] || "1-1";
+    if (!P.unlocked.includes(m.at) || this.levelId) {
+      const from = P.unlocked.includes(m.at) ? m.at : target;
+      m.selected = target;
+      m.path = pathBetween(from, target).slice(1);
+      if (!P.unlocked.includes(m.at)) {
+        const n = MAP_NODES[target];
+        Object.assign(m.kai, { x: n.x, y: n.y });
+        m.path = [];
+      }
+      m.at = target;
+      this.levelId = null;
+    }
+  }
+
+  chipsInLevel(id) {
+    this.chipCounts = this.chipCounts || {};
+    if (this.chipCounts[id] === undefined) this.chipCounts[id] = parseLevel(getLevel(id)).chips.length;
+    return this.chipCounts[id];
+  }
+
+  /** Selects a level on the map; Kai walks there along the path if it is unlocked. */
+  mapSelect(id, fromClick = false) {
+    const m = this.mapState();
+    const P = this.save.data.progress;
+    if (!MAP_NODES[id] || id === m.selected) return;
+    m.selected = id;
+    if (P.unlocked.includes(id)) {
+      m.path = pathBetween(m.at, id).slice(1);
+      m.at = id;
+      this.audio.play("uiMove");
+    } else if (fromClick) {
+      this.audio.play("deny");
+    }
+    this.mapUi?.update();
+  }
+
+  /** Moves the selection to the previous/next unlocked level. */
+  mapStep(dir) {
+    const m = this.mapState();
+    const ids = Object.keys(MAP_NODES).filter((id) => this.save.data.progress.unlocked.includes(id));
+    const i = Math.max(0, ids.indexOf(m.at));
+    const next = ids[Math.min(ids.length - 1, Math.max(0, i + dir))];
+    if (next && next !== m.at) this.mapSelect(next);
+    else this.audio.play("deny");
+  }
+
+  mapPlay() {
+    const m = this.mapState();
+    if (!this.save.data.progress.unlocked.includes(m.selected)) {
+      this.audio.play("deny");
+      return;
+    }
+    this.startLevel(m.selected);
+  }
+
+  renderWorldMap(dt) {
+    const m = this.mapState();
+    const k = m.kai;
+    k.walking = m.path.length > 0;
+    if (k.walking) {
+      let move = dt * 150;
+      while (move > 0 && m.path.length) {
+        const t = m.path[0];
+        const dx = t.x - k.x;
+        const dy = t.y - k.y;
+        const d = Math.hypot(dx, dy);
+        if (Math.abs(dx) > 0.5) k.facing = Math.sign(dx);
+        if (d <= move) {
+          k.x = t.x;
+          k.y = t.y;
+          m.path.shift();
+          move -= d;
+          if (m.path.length) this.audio.play("step");
+        } else {
+          k.x += (dx / d) * move;
+          k.y += (dy / d) * move;
+          move = 0;
+        }
+      }
+    }
+    const P = this.save.data.progress;
+    const chipsByWorld = {};
+    for (const def of LEVELS) {
+      const w = (chipsByWorld[def.world] = chipsByWorld[def.world] || { found: 0, total: 0 });
+      w.total += this.chipsInLevel(def.id);
+    }
+    for (const c of P.chips) {
+      const w = chipsByWorld[Number(c.split("-")[0])];
+      if (w) w.found++;
+    }
+    drawWorldMap(this.renderer, { unlocked: P.unlocked, completed: P.completed, selected: m.selected, kai: k, chipsByWorld, bosses: LEVELS.filter((d) => d.boss).map((d) => d.id) }, performance.now() / 1000);
+  }
+
+  /* ------------------------------------------------------------------ flow */
+  continueStory() {
+    const id = this.save.data.progress.lastLevel;
+    this.startLevel(this.save.data.progress.unlocked.includes(id) ? id : "1-1");
+  }
+
+  startLevel(id) {
+    const def = getLevel(id);
+    this.levelId = id;
+    this.nextLevelId = nextLevelId(id);
+    this.scene = new GameScene({ levelId: id, settings: { screenShake: this.save.data.settings.screenShake }, knownChips: this.save.data.progress.chips });
+    this.applySettings();
+    this.hideScreens();
+    this.audio.playMusic(def.boss ? "boss" : MUSIC_FOR_WORLD[def.world]);
+    const first = levelsOfWorld(def.world)[0].id === id;
+    const w = WORLDS.find((x) => x.id === def.world);
+    this.audio.play(first ? "worldIntro" : "uiSelect");
+    this.renderer.showBanner(first ? `WORLD ${w.id}: ${w.name}` : def.name, first ? `${def.id} ${def.name}` : `${def.id} · ${w.name}`, 3);
+    this.save.data.progress.lastLevel = id;
+    this.save.save();
+    this.startDialog(def.intro || [], () => this.beginPlay());
+  }
+
+  startEndless() {
+    this.levelId = null;
+    this.scene = new GameScene({ mode: "endless", seed: (Math.random() * 2 ** 32) >>> 0, settings: { screenShake: this.save.data.settings.screenShake } });
+    this.applySettings();
+    this.hideScreens();
+    this.audio.playMusic("endless");
+    this.renderer.showBanner("ENDLESS SURVIVAL", "OUTRUN THE COLLAPSE", 2.5);
+    this.beginPlay();
+  }
+
+  beginPlay(fresh = true) {
+    if (this.scene && fresh) this.audio.play(this.scene.boss ? "bossIntro" : "levelStart");
+    this.state = "playing";
+    this.acc = 0;
+    this.input.clear();
+    this.updateTouchVisibility();
+    this.canvas.focus?.();
+  }
+
+  pause() {
+    if (this.state !== "playing") return;
+    this.state = "paused";
+    this.input.clear();
+    this.audio.play("uiBack");
+    this.show("pause");
+  }
+
+  resume() {
+    this.hideScreens();
+    this.audio.play("uiSelect");
+    this.beginPlay(false);
+  }
+
+  restart() {
+    if (this.scene?.endless) this.startEndless();
+    else this.startLevel(this.levelId);
+  }
+
+  quitToMenu() {
+    this.scene = null;
+    this.show(this.levelId ? "story" : "endless");
+  }
+
+  /* ------------------------------------------------------------------ dialogue */
+  startDialog(lines, done) {
+    if (!lines.length) {
+      done();
+      return;
+    }
+    this.state = "dialog";
+    this.dialog = { lines, i: 0, shown: 0, done, t: 0 };
+    this.dialogEl.classList.remove("hidden");
+    this.updateTouchVisibility();
+    this.renderDialog();
+  }
+
+  renderDialog() {
+    const d = this.dialog;
+    const line = d.lines[d.i];
+    const who = this.dialogEl.querySelector(".who");
+    who.textContent = line.who;
+    who.className = "who " + (line.who === "ECHO" ? "echo" : line.who === "DIRECTOR VANCE" ? "vance" : line.who === "KAI" ? "kai" : "");
+    this.dialogEl.querySelector(".text").textContent = line.text.slice(0, Math.floor(d.shown));
+  }
+
+  advanceDialog() {
+    const d = this.dialog;
+    if (!d) return;
+    const line = d.lines[d.i];
+    if (d.shown < line.text.length) d.shown = line.text.length;
+    else {
+      d.i++;
+      d.shown = 0;
+      this.audio.play("uiMove");
+      if (d.i >= d.lines.length) return this.endDialog();
+    }
+    this.renderDialog();
+  }
+
+  endDialog() {
+    const d = this.dialog;
+    this.dialog = null;
+    this.dialogEl.classList.add("hidden");
+    if (d) d.done();
+  }
+
+  updateDialog(dt) {
+    const d = this.dialog;
+    if (!d) return;
+    const line = d.lines[d.i];
+    if (d.shown < line.text.length) {
+      const before = Math.floor(d.shown);
+      d.shown = Math.min(line.text.length, d.shown + dt * 55);
+      if (Math.floor(d.shown) !== before) {
+        const ch = line.text[before] || " ";
+        if (before % 2 === 0 && /[A-Za-z0-9]/.test(ch)) this.audio.voice(line.who);
+        this.renderDialog();
+      }
+    }
+  }
+
+  /* ------------------------------------------------------------------ scene events */
+  drainScene() {
+    const s = this.scene;
+    for (const name of s.sfxQueue) {
+      this.audio.play(name);
+      if (name === "gravity") this.renderer.gravityRipple(s.player.cx, s.player.cy);
+    }
+    s.sfxQueue.length = 0;
+    for (const m of s.messages) {
+      if (m.type === "toast") this.toast(m.text);
+      else if (m.type === "upgrade") {
+        const t = ABILITY_TEXT[m.ability] || [m.ability.toUpperCase(), ""];
+        this.renderer.showBanner(`${t[0]} ACQUIRED`, this.describeKey(t[1], m.ability), 4);
+      } else if (m.type === "bossDefeated") this.renderer.showBanner(`${m.name} DESTROYED`, "THE EXIT IS OPEN", 3);
+      else if (m.type === "complete") this.onComplete(m.results);
+      else if (m.type === "gameOver") setTimeout(() => this.scene && this.show("gameOver", { score: m.score, distance: m.distance }), 700);
+    }
+    s.messages.length = 0;
+  }
+
+  /** Swap default key names in tutorial text for the player's current bindings. */
+  describeKey(text, ability) {
+    const map = { doubleJump: "jump", dash: "dash", gravity: "gravity", shot: "shot", grapple: "grapple" };
+    const act = map[ability];
+    const code = this.input.bindings[act]?.[0];
+    if (!code) return text;
+    const label = keyLabel(code);
+    return text.replace(/PRESS [A-Z]+ /, `PRESS ${label} `);
+  }
+
+  onComplete(results) {
+    const next = nextLevelId(results.levelId);
+    this.save.completeLevel(results, next);
+    const def = getLevel(results.levelId);
+    setTimeout(() => {
+      if (!this.scene || this.scene.results !== results) return;
+      this.startDialog(def.outro || [], () => {
+        if (!next) this.show("victory");
+        else this.show("results", results);
+      });
+    }, 900);
+  }
+
+  /* ------------------------------------------------------------------ loop */
+  frame(t) {
+    const dt = Math.min(0.1, (t - this.last) / 1000);
+    this.last = t;
+    this.input.pollGamepad();
+    this.fps.frames++;
+    this.fps.time += dt;
+    if (this.fps.time >= 1) {
+      this.fps.value = this.fps.frames / this.fps.time;
+      this.fps.frames = 0;
+      this.fps.time = 0;
+    }
+
+    if (this.state === "playing" && this.scene) {
+      if (this.input.consume("pause")) this.pause();
+      else {
+        this.acc += dt;
+        let steps = 0;
+        while (this.acc >= FIXED_DT && steps < 14) {
+          this.scene.update(FIXED_DT, this.input);
+          this.input.endStep();
+          this.acc -= FIXED_DT;
+          steps++;
+        }
+        if (steps >= 14) this.acc = 0;
+        this.drainScene();
+      }
+    } else if (this.state === "dialog") {
+      this.updateDialog(dt);
+      this.input.endStep();
+    } else {
+      this.input.endStep();
+    }
+
+    this.renderer.tick(dt);
+    if (this.scene) this.renderer.render(this.scene, { noHud: this.state === "dialog" && this.scene.phase === "play" && this.scene.stats.time === 0 });
+    else if (this.currentScreenName === "story") this.renderWorldMap(dt);
+    else this.renderMenuBackdrop(dt);
+    window.__gb = this; // handy for debugging / automated QA
+    requestAnimationFrame((tt) => this.frame(tt));
+  }
+
+  renderMenuBackdrop(dt) {
+    this.menuCam += dt * 30;
+    const r = this.renderer;
+    const { bg } = r.theme(this.menuTheme);
+    r.drawBackground(r.g, bg, { x: this.menuCam, y: 0 }, performance.now() / 1000, this.menuTheme);
+    r.g.fillStyle = "rgba(7,4,15,0.35)";
+    r.g.fillRect(0, 0, VIEW_W, VIEW_H);
+    if (this.menuCam > 2400) {
+      this.menuCam = 0;
+      this.menuTheme = (this.menuTheme % 5) + 1;
+    }
+  }
+}
+
+window.addEventListener("DOMContentLoaded", () => {
+  try {
+    new Game();
+  } catch (e) {
+    document.body.innerHTML = `<pre style="color:#ff3355;padding:20px;font-family:monospace">GRAVITY BREAK failed to start:\n${e && e.stack ? e.stack : e}</pre>`;
+    throw e;
+  }
+});

@@ -1,0 +1,638 @@
+import { PHYS, PLAYER, TILE } from "../config.js";
+import { approach, clamp, sign } from "../engine/math.js";
+import { moveAndCollide, rectBlocked, solidBelow } from "../engine/collision.js";
+
+/*
+ * Player controller — pure simulation (no rendering), driven at a fixed timestep.
+ * Gravity direction `g` is +1 (down) or -1 (up). Every vertical rule is written relative to `g`,
+ * so walking on the ceiling, wall jumps, ledge grabs and slides all work in reversed gravity.
+ *
+ * World interface: { map, solids, anchors, zoneAt(x,y), anomalyDir() }
+ * Input interface: { held(a), pressed(a), released(a) } for actions:
+ *   left right up down jump sprint dash gravity grapple melee shot
+ */
+export class Player {
+  constructor(x, y, abilities = []) {
+    this.x = x;
+    this.y = y;
+    this.w = PLAYER.w;
+    this.h = PLAYER.h;
+    this.vx = 0;
+    this.vy = 0;
+    this.facing = 1;
+    this.gravDir = 1; // the player's own chosen gravity
+    this.g = 1; // effective gravity this step (zones may override)
+    this.zeroG = false;
+    this.abilities = new Set(abilities);
+
+    this.hp = PLAYER.maxHp;
+    this.maxHp = PLAYER.maxHp;
+    this.energy = PLAYER.maxEnergy;
+    this.maxEnergy = PLAYER.maxEnergy;
+
+    this.grounded = false;
+    this.wasGrounded = false;
+    this.coyote = 0;
+    this.jumpBuffer = 0;
+    this.jumpsLeft = 0;
+    this.jumpCut = false;
+    this.wallDir = 0; // -1 wall on left, +1 on right
+    this.wallSlide = false;
+    this.wallLock = 0;
+    this.wallRunTimer = 0;
+    this.wallRunUsed = false;
+    this.dashTimer = 0;
+    this.dashCooldown = 0;
+    this.dashDir = 1;
+    this.dashHits = new Set();
+    this.sliding = false;
+    this.slideTimer = 0;
+    this.hanging = false;
+    this.hangDir = 0;
+    this.hangCooldown = 0;
+    this.grapple = null; // {x, y, len}
+    this.flipCooldown = 0;
+    this.iframes = 0;
+    this.hurtTimer = 0;
+    this.dead = false;
+    this.deathTimer = 0;
+    this.meleeTimer = 0;
+    this.meleeCooldown = 0;
+    this.meleeHits = new Set();
+    this.shotCooldown = 0;
+    this.landTimer = 0;
+    this.platform = null;
+    this.anim = "idle";
+    this.animTime = 0;
+    this.events = [];
+    this.trail = []; // recent positions for motion trails
+    this.airTime = 0;
+    this.lastSafe = { x, y, g: 1 };
+  }
+
+  has(a) {
+    return this.abilities.has(a);
+  }
+
+  get cx() {
+    return this.x + this.w / 2;
+  }
+  get cy() {
+    return this.y + this.h / 2;
+  }
+  get dashing() {
+    return this.dashTimer > 0;
+  }
+  get invulnerable() {
+    return this.iframes > 0 || this.dashTimer > 0 || this.dead;
+  }
+
+  emit(name, data) {
+    this.events.push(data ? { name, ...data } : { name });
+  }
+
+  /** Feet are at the bottom in normal gravity and at the top when reversed. */
+  get feetY() {
+    return this.g > 0 ? this.y + this.h : this.y;
+  }
+
+  setHeight(nh) {
+    if (nh === this.h) return;
+    // Keep the feet anchored when crouching/standing.
+    if (this.g > 0) this.y += this.h - nh;
+    this.h = nh;
+  }
+
+  canStand(world) {
+    const nh = PLAYER.h;
+    const y = this.g > 0 ? this.y + this.h - nh : this.y;
+    return !rectBlocked(world, this.x, y, this.w, nh);
+  }
+
+  takeDamage(amount, fromX = null, knock = 1) {
+    if (this.invulnerable || amount <= 0) return false;
+    this.hp = Math.max(0, this.hp - amount);
+    this.iframes = PLAYER.iframes;
+    this.hurtTimer = PLAYER.hurtLock;
+    this.grapple = null;
+    this.hanging = false;
+    const dir = fromX === null ? -this.facing : sign(this.cx - fromX) || -this.facing;
+    this.vx = dir * 170 * knock;
+    this.vy = -170 * this.g * knock;
+    this.emit("hurt");
+    if (this.hp <= 0) this.die();
+    return true;
+  }
+
+  die() {
+    if (this.dead) return;
+    this.dead = true;
+    this.hp = 0;
+    this.deathTimer = 0;
+    this.grapple = null;
+    this.vx *= 0.3;
+    this.emit("death");
+  }
+
+  /** Attack hitbox (in front) while the melee swing is active. */
+  meleeBox() {
+    if (this.meleeTimer <= 0) return null;
+    const w = 20;
+    return { x: this.facing > 0 ? this.x + this.w - 2 : this.x - w + 2, y: this.y - 2, w, h: this.h + 2 };
+  }
+
+  update(dt, input, world) {
+    this.events.length = 0;
+    this.animTime += dt;
+    if (this.dead) {
+      this.deathTimer += dt;
+      this.vy += PHYS.gravity * this.g * dt * 0.6;
+      this.vx = approach(this.vx, 0, 300 * dt);
+      moveAndCollide(this, this.vx * dt, this.vy * dt, world);
+      if (this.hitD || this.hitU) this.vy = 0;
+      this.anim = "death";
+      return;
+    }
+
+    // ---- timers
+    this.iframes = Math.max(0, this.iframes - dt);
+    this.hurtTimer = Math.max(0, this.hurtTimer - dt);
+    this.coyote = Math.max(0, this.coyote - dt);
+    this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
+    this.wallLock = Math.max(0, this.wallLock - dt);
+    this.dashCooldown = Math.max(0, this.dashCooldown - dt);
+    this.flipCooldown = Math.max(0, this.flipCooldown - dt);
+    this.hangCooldown = Math.max(0, this.hangCooldown - dt);
+    this.meleeCooldown = Math.max(0, this.meleeCooldown - dt);
+    this.meleeTimer = Math.max(0, this.meleeTimer - dt);
+    this.shotCooldown = Math.max(0, this.shotCooldown - dt);
+    this.landTimer = Math.max(0, this.landTimer - dt);
+    this.energy = Math.min(this.maxEnergy, this.energy + PLAYER.energyRegen * dt);
+
+    // ---- ride moving platforms
+    if (this.platform && (this.platform.dx || this.platform.dy)) {
+      moveAndCollide(this, this.platform.dx, this.platform.dy, { map: world.map, solids: (world.solids || []).filter((s) => s !== this.platform) });
+    }
+
+    // ---- gravity zones
+    const zone = world.zoneAt ? world.zoneAt(this.cx, this.cy) : null;
+    const prevG = this.g;
+    this.zeroG = false;
+    if (zone) {
+      if (zone.type === "up") this.g = -1;
+      else if (zone.type === "down") this.g = 1;
+      else if (zone.type === "anomaly") this.g = world.anomalyDir ? world.anomalyDir() : this.gravDir;
+      else if (zone.type === "zero") {
+        this.zeroG = true;
+        this.g = this.gravDir;
+      }
+    } else this.g = this.gravDir;
+    if (this.g !== prevG) this.onGravityChanged(world, prevG);
+
+    const locked = this.hurtTimer > 0;
+    const mx = locked ? 0 : (input.held("right") ? 1 : 0) - (input.held("left") ? 1 : 0);
+    const my = locked ? 0 : (input.held("down") ? 1 : 0) - (input.held("up") ? 1 : 0);
+    if (input.pressed("jump")) this.jumpBuffer = PHYS.jumpBuffer;
+
+    // ---- gravity switch (player's own gravity; zones that force a direction take priority)
+    if (!locked && input.pressed("gravity") && this.has("gravity") && this.flipCooldown <= 0) {
+      const forced = zone && (zone.type === "up" || zone.type === "down" || zone.type === "anomaly");
+      if (forced) this.emit("flipDenied");
+      else {
+        this.gravDir *= -1;
+        this.flipCooldown = PHYS.flipCooldown;
+        const old = this.g;
+        this.g = this.gravDir;
+        this.onGravityChanged(world, old);
+      }
+    }
+
+    // ---- combat inputs
+    if (!locked && input.pressed("melee") && this.has("melee") && this.meleeCooldown <= 0 && !this.hanging) {
+      this.meleeTimer = PLAYER.meleeTime;
+      this.meleeCooldown = PLAYER.meleeCooldown;
+      this.meleeHits.clear();
+      this.emit("melee");
+    }
+    if (!locked && input.pressed("shot") && this.has("shot") && this.shotCooldown <= 0) {
+      if (this.energy >= PLAYER.shotCost) {
+        this.energy -= PLAYER.shotCost;
+        this.shotCooldown = PLAYER.shotCooldown;
+        this.emit("shot", { x: this.facing > 0 ? this.x + this.w : this.x, y: this.cy - 2, dir: this.facing });
+      } else this.emit("noEnergy");
+    }
+
+    // ---- grappling hook
+    if (!locked && input.pressed("grapple") && this.has("grapple")) {
+      if (this.grapple) this.releaseGrapple(false);
+      else this.tryGrapple(world);
+    }
+
+    if (this.hanging) {
+      this.updateHang(dt, input, world, mx);
+      this.finishStep(dt, world, mx);
+      return;
+    }
+
+    // ---- dash
+    if (!locked && input.pressed("dash") && this.has("dash") && this.dashCooldown <= 0 && !this.grapple) {
+      this.dashTimer = PHYS.dashTime;
+      this.dashCooldown = PHYS.dashCooldown;
+      this.dashDir = mx !== 0 ? mx : this.facing;
+      this.facing = this.dashDir;
+      this.dashHits.clear();
+      this.vy = 0;
+      this.endSlide(world, true);
+      this.emit("dash");
+    }
+
+    if (this.grapple) {
+      this.updateGrapple(dt, input, world, mx);
+      this.finishStep(dt, world, mx);
+      return;
+    }
+
+    if (this.dashTimer > 0) {
+      this.dashTimer = Math.max(0, this.dashTimer - dt);
+      this.vx = this.dashDir * PHYS.dashSpeed;
+      this.vy = 0;
+      if (this.dashTimer <= 0) this.vx = this.dashDir * PHYS.sprintSpeed;
+    } else if (this.zeroG) {
+      // Zero gravity: free 2D drift with gentle control.
+      this.vx = approach(this.vx, mx * PHYS.zeroGMax, PHYS.zeroGAccel * dt);
+      this.vy = approach(this.vy, my * PHYS.zeroGMax, PHYS.zeroGAccel * dt);
+      if (this.jumpBuffer > 0) {
+        this.vy = -PHYS.zeroGMax * this.g * 1.2;
+        this.jumpBuffer = 0;
+        this.emit("jump");
+      }
+    } else {
+      this.updateRunAndJump(dt, input, world, mx);
+    }
+
+    this.finishStep(dt, world, mx);
+  }
+
+  updateRunAndJump(dt, input, world, mx) {
+    const g = this.g;
+    // ---- slide
+    if (this.sliding) {
+      this.slideTimer -= dt;
+      const ceilingLow = !this.canStand(world);
+      if (ceilingLow && this.slideTimer <= 0.06) {
+        // Crawl under low ceilings at a steady speed (player steers).
+        if (mx !== 0) this.facing = mx;
+        this.vx = this.facing * 70;
+        this.slideTimer = 0.05;
+      } else this.vx = approach(this.vx, 0, PHYS.slideFriction * dt);
+      const wantsUp = this.slideTimer <= 0 || Math.abs(this.vx) < 30 || !this.grounded;
+      if (wantsUp) this.endSlide(world);
+    } else if (this.grounded && input.pressed("down") && this.has("slide") && Math.abs(this.vx) >= PHYS.slideMinSpeed) {
+      this.sliding = true;
+      this.slideTimer = PHYS.slideTime;
+      this.vx = sign(this.vx) * Math.max(Math.abs(this.vx), PHYS.sprintSpeed * 1.05);
+      this.setHeight(PLAYER.slideH);
+      this.emit("slide");
+    }
+
+    // ---- horizontal run
+    if (!this.sliding) {
+      const sprinting = input.held("sprint") && this.has("sprint");
+      const max = sprinting ? PHYS.sprintSpeed : PHYS.runSpeed;
+      const target = this.wallLock > 0 ? this.vx : mx * max;
+      let accel;
+      if (this.grounded) accel = mx !== 0 && sign(mx) === sign(this.vx || mx) ? PHYS.groundAccel : PHYS.groundDecel;
+      else accel = mx !== 0 ? PHYS.airAccel : PHYS.airDecel; // air control + air resistance
+      // Keep momentum above max speed in the air (from dashes/wall jumps), bleeding it off slowly.
+      if (!this.grounded && Math.abs(this.vx) > max && sign(mx) === sign(this.vx)) accel = PHYS.airDecel;
+      this.vx = approach(this.vx, target, accel * dt);
+      if (mx !== 0 && this.wallLock <= 0) this.facing = mx;
+    }
+
+    // ---- wall contact
+    this.wallDir = 0;
+    if (!this.grounded) {
+      if (rectBlocked(world, this.x + this.w, this.y + 2, 1, this.h - 4)) this.wallDir = 1;
+      else if (rectBlocked(world, this.x - 1, this.y + 2, 1, this.h - 4)) this.wallDir = -1;
+    }
+    const pushingWall = this.wallDir !== 0 && mx === this.wallDir;
+    const falling = this.vy * g > 0;
+
+    // ---- wall run (sprint into a wall while rising)
+    if (this.has("wall") && this.has("sprint") && pushingWall && input.held("sprint") && !this.wallRunUsed && this.vy * g < 40) {
+      this.wallRunUsed = true;
+      this.wallRunTimer = PHYS.wallRunTime;
+      this.emit("wallRun");
+    }
+    if (this.wallRunTimer > 0) {
+      this.wallRunTimer -= dt;
+      if (!pushingWall) this.wallRunTimer = 0;
+      else this.vy = -PHYS.wallRunSpeed * g;
+    }
+
+    // ---- jump (buffered, with coyote time, wall jump and double jump)
+    if (this.jumpBuffer > 0) {
+      if (this.grounded || this.coyote > 0) {
+        if (this.sliding && !this.canStand(world)) {
+          // can't jump out of a slide under a low ceiling
+        } else {
+          this.endSlide(world, true);
+          this.vy = -PHYS.jumpVel * g;
+          this.jumpBuffer = 0;
+          this.coyote = 0;
+          this.grounded = false;
+          this.jumpCut = true;
+          this.platform = null;
+          this.emit("jump");
+        }
+      } else if (this.wallDir !== 0 && this.has("wall")) {
+        this.vx = -this.wallDir * PHYS.wallJumpX;
+        this.vy = -PHYS.wallJumpY * g;
+        this.facing = -this.wallDir;
+        this.wallLock = PHYS.wallJumpLock;
+        this.wallRunTimer = 0;
+        this.jumpBuffer = 0;
+        this.jumpCut = true;
+        if (this.has("doubleJump")) this.jumpsLeft = 1;
+        this.emit("wallJump", { dir: -this.wallDir });
+      } else if (this.jumpsLeft > 0 && this.has("doubleJump")) {
+        this.vy = -PHYS.doubleJumpVel * g;
+        this.jumpsLeft--;
+        this.jumpBuffer = 0;
+        this.jumpCut = true;
+        this.wallRunTimer = 0;
+        this.emit("doubleJump");
+      }
+    }
+
+    // Variable jump height: releasing jump while rising cuts the ascent.
+    if (this.jumpCut && !input.held("jump") && this.vy * g < 0 && this.wallRunTimer <= 0) {
+      this.vy *= PHYS.jumpCutFactor;
+      this.jumpCut = false;
+    }
+    if (this.vy * g >= 0) this.jumpCut = false;
+
+    // ---- gravity
+    if (this.wallRunTimer <= 0) {
+      this.vy += PHYS.gravity * g * dt;
+      const maxFall = PHYS.maxFall;
+      if (this.vy * g > maxFall) this.vy = maxFall * g;
+    }
+
+    // ---- wall slide + ledge grab
+    this.wallSlide = false;
+    if (this.has("wall") && pushingWall && falling && this.wallRunTimer <= 0) {
+      if (this.vy * g > PHYS.wallSlideMax) this.vy = PHYS.wallSlideMax * g;
+      this.wallSlide = true;
+      this.tryLedgeGrab(world);
+    } else if (this.has("wall") && this.wallDir !== 0 && falling && mx === this.wallDir) {
+      this.tryLedgeGrab(world);
+    }
+  }
+
+  endSlide(world, force = false) {
+    if (!this.sliding) return;
+    if (!force && !this.canStand(world)) {
+      this.slideTimer = 0.05; // stay crouched under low ceilings
+      return;
+    }
+    if (force && !this.canStand(world)) return;
+    this.sliding = false;
+    this.setHeight(PLAYER.h);
+  }
+
+  tryLedgeGrab(world) {
+    if (this.hangCooldown > 0 || this.sliding || this.grapple) return;
+    const d = this.wallDir;
+    const g = this.g;
+    const wx = d > 0 ? Math.floor((this.x + this.w + 1) / TILE) : Math.floor((this.x - 1) / TILE);
+    const handY = g > 0 ? this.y + 3 : this.y + this.h - 3;
+    // The ledge edge nearest the hands: top edge of a tile (normal gravity) or bottom edge (reversed).
+    // Grab window: hands from 6px above to 10px below the edge (mirrored when reversed).
+    const ly = g > 0 ? Math.floor((handY + 6) / TILE) : Math.ceil((handY - 6) / TILE) - 1;
+    const edge = g > 0 ? ly * TILE : (ly + 1) * TILE;
+    const above = ly - g;
+    const map = world.map;
+    if (!map.isSolid(wx, ly) || map.isSolid(wx, above) || map.isSolid(wx, above - g)) return;
+    if (g > 0 ? handY < edge - 6 || handY > edge + 10 : handY > edge + 6 || handY < edge - 10) return;
+    this.hanging = true;
+    this.hangDir = d;
+    this.hangTileX = wx;
+    this.hangEdge = edge;
+    this.vx = 0;
+    this.vy = 0;
+    this.y = g > 0 ? edge - 3 : edge + 3 - this.h;
+    this.wallSlide = false;
+    this.emit("ledgeGrab");
+  }
+
+  updateHang(dt, input, world, mx) {
+    const g = this.g;
+    this.vx = 0;
+    this.vy = 0;
+    this.jumpsLeft = this.has("doubleJump") ? 1 : 0;
+    this.wallRunUsed = false;
+    if (this.jumpBuffer > 0 || input.pressed("up")) {
+      // Climb onto the ledge.
+      const wx = this.hangTileX;
+      const nx = this.hangDir > 0 ? wx * TILE + 1 : (wx + 1) * TILE - this.w - 1;
+      const edge = this.hangEdge;
+      const ny = g > 0 ? edge - this.h : edge;
+      if (!rectBlocked(world, nx, ny, this.w, this.h)) {
+        this.x = nx;
+        this.y = ny;
+        this.hanging = false;
+        this.jumpBuffer = 0;
+        this.grounded = true;
+        this.emit("climb");
+      } else {
+        // No room to stand: jump off instead.
+        this.hanging = false;
+        this.vy = -PHYS.jumpVel * g * 0.9;
+        this.jumpBuffer = 0;
+        this.emit("jump");
+      }
+    } else if (input.pressed("down") || mx === -this.hangDir) {
+      this.hanging = false;
+      this.hangCooldown = 0.3;
+    }
+  }
+
+  tryGrapple(world) {
+    const anchors = world.anchors || [];
+    let best = null;
+    let bestD = PHYS.grappleRange * PHYS.grappleRange;
+    for (const a of anchors) {
+      const dx = a.x - this.cx;
+      const dy = a.y - this.cy;
+      // Anchor must be "above" (relative to gravity) and not behind us by much.
+      if (dy * this.g > -8) continue;
+      if (dx * this.facing < -24) continue;
+      const d = dx * dx + dy * dy;
+      if (d < bestD) {
+        bestD = d;
+        best = a;
+      }
+    }
+    if (!best) {
+      this.emit("grappleMiss");
+      return false;
+    }
+    this.grapple = { x: best.x, y: best.y, len: Math.max(28, Math.sqrt(bestD)) };
+    this.dashTimer = 0;
+    this.endSlide(world, true);
+    this.jumpsLeft = this.has("doubleJump") ? 1 : 0;
+    this.emit("grapple", { x: best.x, y: best.y });
+    return true;
+  }
+
+  releaseGrapple(boost) {
+    if (!this.grapple) return;
+    this.grapple = null;
+    if (boost) {
+      this.vy = Math.min(this.vy * this.g, 0) * this.g - 150 * this.g;
+      this.vx *= 1.15;
+    }
+    this.jumpCut = false;
+    this.emit("grappleRelease");
+  }
+
+  updateGrapple(dt, input, world, mx) {
+    const gr = this.grapple;
+    const g = this.g;
+    // Pendulum: gravity + swing input, then constrain to the rope length.
+    this.vy += PHYS.gravity * g * dt;
+    this.vx += mx * PHYS.grappleSwingAccel * dt;
+    if (mx) this.facing = mx;
+    // Reel in/out
+    if (input.held("up")) gr.len = Math.max(24, gr.len - 90 * dt);
+    if (input.held("down")) gr.len = Math.min(PHYS.grappleRange, gr.len + 90 * dt);
+    this.vx *= 1 - 0.15 * dt;
+    if (this.jumpBuffer > 0) {
+      this.jumpBuffer = 0;
+      this.releaseGrapple(true);
+    }
+  }
+
+  onGravityChanged(world, oldG) {
+    this.grounded = false;
+    this.platform = null;
+    this.hanging = false;
+    this.wallRunTimer = 0;
+    this.coyote = 0;
+    this.vy *= 0.35;
+    if (this.sliding) this.endSlide(world, true);
+    if (this.has("doubleJump")) this.jumpsLeft = 1;
+    this.emit("gravity", { g: this.g, from: oldG });
+  }
+
+  finishStep(dt, world, mx) {
+    const g = this.g;
+    const prevVy = this.vy;
+    const wasGrounded = this.grounded;
+    if (!this.hanging) moveAndCollide(this, this.vx * dt, this.vy * dt, world);
+
+    // Rope constraint after movement.
+    if (this.grapple) {
+      const gr = this.grapple;
+      const dx = this.cx - gr.x;
+      const dy = this.cy - gr.y;
+      const d = Math.hypot(dx, dy) || 1;
+      if (d > gr.len) {
+        const nx = dx / d;
+        const ny = dy / d;
+        const tx = gr.x + nx * gr.len - this.w / 2;
+        const ty = gr.y + ny * gr.len - this.h / 2;
+        moveAndCollide(this, tx - this.x, ty - this.y, world);
+        const radial = this.vx * nx + this.vy * ny;
+        if (radial > 0) {
+          this.vx -= radial * nx;
+          this.vy -= radial * ny;
+        }
+      }
+    }
+
+    if (this.hitL || this.hitR) {
+      if (this.dashTimer > 0) this.emit("dashWall");
+      this.vx = 0;
+    }
+    const hitFloor = g > 0 ? this.hitD : this.hitU;
+    const hitCeil = g > 0 ? this.hitU : this.hitD;
+    if (hitCeil && this.vy * g < 0) {
+      this.vy = 0;
+      this.wallRunTimer = 0;
+    }
+
+    if (this.hanging) this.grounded = false;
+    else if (this.zeroG) this.grounded = false;
+    else {
+      const probeY = g > 0 ? this.y + this.h : this.y - 1;
+      this.grounded = (hitFloor && this.vy * g >= 0) || (this.vy * g >= 0 && rectBlocked(world, this.x, probeY, this.w, 1));
+    }
+
+    if (this.grounded) {
+      if (this.vy * g > 0) this.vy = 0;
+      this.coyote = PHYS.coyoteTime;
+      this.jumpsLeft = this.has("doubleJump") ? 1 : 0;
+      this.wallRunUsed = false;
+      this.wallRunTimer = 0;
+      this.platform = solidBelow(this, world, g);
+      if (this.grapple) this.releaseGrapple(false);
+      // Touch collapsing tiles underfoot.
+      const fy = g > 0 ? Math.floor((this.y + this.h + 1) / TILE) : Math.floor((this.y - 1) / TILE);
+      world.map.touchCollapse(Math.floor((this.x + 1) / TILE), fy);
+      world.map.touchCollapse(Math.floor((this.x + this.w - 1) / TILE), fy);
+      if (!this.platform) this.lastSafe = { x: this.x, y: this.y, g };
+      if (!wasGrounded) {
+        const impact = Math.abs(prevVy);
+        if (this.airTime > 0.12) {
+          this.landTimer = impact > 260 ? 0.16 : 0.09;
+          this.emit("land", { impact });
+        }
+      }
+      this.airTime = 0;
+    } else {
+      this.platform = null;
+      this.airTime += dt;
+    }
+    this.wasGrounded = wasGrounded;
+
+    // Motion trail samples
+    if (this.dashTimer > 0 || Math.abs(this.vx) > PHYS.sprintSpeed * 0.95 || this.grapple) {
+      this.trail.push({ x: this.x, y: this.y, a: 1, anim: this.anim, f: this.facing, g });
+      if (this.trail.length > 6) this.trail.shift();
+    } else if (this.trail.length) this.trail.shift();
+
+    this.pickAnim(mx);
+  }
+
+  pickAnim(mx) {
+    const g = this.g;
+    let a;
+    if (this.hurtTimer > 0) a = "hurt";
+    else if (this.dashTimer > 0) a = "dash";
+    else if (this.grapple) a = "grapple";
+    else if (this.hanging) a = "hang";
+    else if (this.sliding) a = "slide";
+    else if (this.wallRunTimer > 0) a = "wallRun";
+    else if (this.wallSlide) a = "wallSlide";
+    else if (!this.grounded) {
+      if (this.wallLock > 0) a = "wallJump";
+      else if (this.vy * g < 0) a = this.jumpsLeft === 0 && this.has("doubleJump") && this.anim === "doubleJump" ? "doubleJump" : this.anim === "doubleJump" ? "doubleJump" : "jump";
+      else a = "fall";
+    } else if (this.landTimer > 0) a = "land";
+    else if (this.meleeTimer > 0) a = "attack";
+    else {
+      const s = Math.abs(this.vx);
+      if (s < 8) a = "idle";
+      else if (s < 70) a = "walk";
+      else if (s < PHYS.runSpeed + 10) a = "run";
+      else a = "sprint";
+    }
+    if (this.events.some((e) => e.name === "doubleJump")) a = "doubleJump";
+    if (a !== this.anim) {
+      this.anim = a;
+      this.animTime = 0;
+    }
+  }
+}

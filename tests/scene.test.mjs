@@ -1,0 +1,320 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { GameScene, maxHpForLevel } from "../js/game/scene.js";
+import { T } from "../js/engine/tilemap.js";
+import { TILE } from "../js/config.js";
+import { makeInput } from "./helpers.mjs";
+import { MechBoss, WardenBoss, CoreBoss } from "../js/game/bosses.js";
+
+const DT = 1 / 120;
+function run(scene, input, seconds, each) {
+  for (let i = 0; i < Math.round(seconds / DT); i++) {
+    if (each) each(i);
+    scene.update(DT, input);
+    input.endFrame();
+    scene.sfxQueue.length = 0;
+  }
+}
+
+test("story scene loads every level and simulates a few seconds without errors", () => {
+  for (const id of ["1-1", "1-2", "1-3", "2-1", "2-2", "2-3", "3-1", "3-2", "3-3", "4-1", "4-2", "4-3", "5-1", "5-2", "5-3"]) {
+    const s = new GameScene({ levelId: id });
+    const input = makeInput();
+    input.hold("right");
+    run(s, input, 3);
+    assert.ok(Number.isFinite(s.player.x) && Number.isFinite(s.camera.x), id);
+  }
+});
+
+test("player lands on the floor at spawn and walks right", () => {
+  const s = new GameScene({ levelId: "1-1" });
+  const input = makeInput();
+  run(s, input, 0.6);
+  assert.ok(s.player.grounded);
+  const x0 = s.player.x;
+  input.hold("right");
+  run(s, input, 0.5);
+  assert.ok(s.player.x > x0 + 30);
+});
+
+test("crystals are collected on touch and add to stats", () => {
+  const s = new GameScene({ levelId: "1-1" });
+  const c = s.crystals[0];
+  s.player.x = c.x - 2;
+  s.player.y = c.y - 6;
+  s.pickups();
+  assert.ok(c.taken);
+  assert.equal(s.stats.crystals, 1);
+});
+
+test("checkpoint activates, heals and becomes the respawn point; death respawns there", () => {
+  const s = new GameScene({ levelId: "1-1" });
+  const k = s.checkpoints[0];
+  s.player.hp = 2;
+  s.player.x = k.x + 2;
+  s.player.y = k.y + 8;
+  s.pickups();
+  assert.ok(k.active);
+  assert.equal(s.player.hp, s.player.maxHp);
+  s.killPlayer("test");
+  const input = makeInput();
+  run(s, input, 1.6);
+  assert.equal(s.phase, "play");
+  assert.equal(s.stats.deaths, 1);
+  assert.ok(Math.abs(s.player.x - (k.x + 3)) < 40);
+});
+
+test("spikes cost 1 HP and return the player to safe ground", () => {
+  const s = new GameScene({ levelId: "1-1" });
+  const input = makeInput();
+  run(s, input, 0.5);
+  const safe = { ...s.safe };
+  const hp = s.player.hp;
+  // drop a spike tile onto the player
+  const tx = Math.floor(s.player.cx / TILE);
+  const ty = Math.floor(s.player.cy / TILE);
+  s.map.set(tx, ty, T.SPIKE_UP);
+  s.tileHazards();
+  assert.equal(s.player.hp, hp - 1);
+  assert.equal(s.player.x, safe.x);
+  s.map.set(tx, ty, T.EMPTY);
+});
+
+test("lava kills; falling out of the world costs 1 HP", () => {
+  const s = new GameScene({ levelId: "1-1" });
+  const input = makeInput();
+  run(s, input, 0.3);
+  s.player.y = s.map.h * TILE + 100;
+  s.outOfBounds();
+  assert.equal(s.player.hp, s.player.maxHp - 1);
+  const tx = Math.floor(s.player.cx / TILE);
+  const ty = Math.floor(s.player.cy / TILE);
+  s.map.set(tx, ty, T.LAVA);
+  s.tileHazards();
+  assert.ok(s.player.dead);
+});
+
+test("melee kills enemies and breaks crates", () => {
+  const s = new GameScene({ levelId: "1-1" });
+  const e = s.enemies[0];
+  const input = makeInput();
+  for (let i = 0; i < 6 && !e.dead; i++) {
+    s.player.x = e.x - 12;
+    s.player.y = e.y - 4;
+    s.player.facing = 1;
+    s.player.meleeCooldown = 0;
+    input.tap("melee");
+    run(s, input, 0.3);
+  }
+  assert.ok(e.dead);
+  assert.ok(s.stats.kills >= 1);
+  // breakable tile
+  s.map.set(5, 5, T.BREAKABLE);
+  assert.ok(s.breakTileAt(5, 5));
+  assert.equal(s.map.get(5, 5), T.EMPTY);
+});
+
+test("upgrade capsule grants its ability", () => {
+  const s = new GameScene({ levelId: "1-1" });
+  const u = s.upgrades[0];
+  assert.ok(!s.player.has("doubleJump"));
+  s.player.x = u.x;
+  s.player.y = u.y - 4;
+  s.pickups();
+  assert.ok(s.player.has("doubleJump"));
+  assert.ok(s.messages.some((m) => m.type === "upgrade"));
+});
+
+test("exit completes the level with results and a rank", () => {
+  const s = new GameScene({ levelId: "1-1" });
+  const ex = s.level.exit;
+  s.player.x = ex.x + 2;
+  s.player.y = ex.y + 8;
+  s.pickups();
+  assert.equal(s.phase, "complete");
+  assert.ok(["S", "A", "B", "C"].includes(s.results.rank));
+});
+
+test("boss exits stay locked until the boss is defeated", () => {
+  const s = new GameScene({ levelId: "1-3" });
+  const ex = s.level.exit;
+  s.player.x = ex.x + 2;
+  s.player.y = ex.y + 8;
+  s.pickups();
+  assert.equal(s.phase, "play");
+  assert.ok(s.exitLocked);
+});
+
+for (const [id, Cls] of [["1-3", MechBoss], ["2-3", WardenBoss], ["5-3", CoreBoss]]) {
+  test(`boss ${id}: phases advance with damage and the boss can be defeated`, () => {
+    const s = new GameScene({ levelId: id });
+    const b = s.boss;
+    assert.ok(b instanceof Cls);
+    const input = makeInput();
+    run(s, input, 1.6);
+    // force vulnerability windows and deal damage
+    let guard = 0;
+    while (!b.dead && guard++ < 200) {
+      b.state = b instanceof CoreBoss ? "exposed" : b instanceof MechBoss ? "vent" : "exposed";
+      b.invuln = 0;
+      b.hurt(1, s);
+    }
+    assert.ok(b.dead);
+    assert.equal(b.phase, 3);
+    s.player.iframes = 999;
+    run(s, input, 5);
+    assert.ok(b.defeated);
+    assert.ok(!s.exitLocked);
+  });
+}
+
+test("bosses are invulnerable outside their vulnerability windows", () => {
+  const s = new GameScene({ levelId: "1-3" });
+  const b = s.boss;
+  b.state = "walk";
+  assert.equal(b.hurt(1, s), false);
+  assert.equal(b.hp, b.maxHp);
+  b.state = "vent";
+  assert.equal(b.hurt(1, s), true);
+});
+
+test("core boss heart opens only after all three nodes are destroyed", () => {
+  const s = new GameScene({ levelId: "5-3" });
+  const b = s.boss;
+  b.state = "rest";
+  for (const n of b.nodes) while (n.hp > 0) b.hitNode(n, 1, s);
+  assert.equal(b.state, "exposed");
+  assert.ok(b.vulnerable);
+});
+
+test("boss hazards damage the player (with invulnerability frames)", () => {
+  const s = new GameScene({ levelId: "1-3" });
+  const input = makeInput();
+  run(s, input, 0.2);
+  const b = s.boss;
+  s.player.x = b.x + 10;
+  s.player.y = b.y + 10;
+  const hp = s.player.hp;
+  run(s, input, 0.05);
+  assert.equal(s.player.hp, hp - 1);
+  run(s, input, 0.2);
+  assert.equal(s.player.hp, hp - 1, "i-frames prevent immediate re-hit");
+});
+
+test("chase wall kills a player who stops", () => {
+  const s = new GameScene({ levelId: "1-2" });
+  const input = makeInput();
+  run(s, input, 9);
+  assert.ok(s.stats.deaths >= 1);
+});
+
+test("rising lava rises and kills a stationary player", () => {
+  const s = new GameScene({ levelId: "4-2" });
+  const lava = s.hazards[0];
+  const y0 = lava.y;
+  const input = makeInput();
+  run(s, input, 12);
+  assert.ok(lava.y < y0 || s.stats.deaths >= 1);
+  assert.ok(s.stats.deaths >= 1);
+});
+
+test("max HP grows with boss rewards", () => {
+  assert.equal(maxHpForLevel("1-1"), 5);
+  assert.equal(maxHpForLevel("2-1"), 6);
+  assert.equal(maxHpForLevel("3-1"), 7);
+});
+
+test("endless run streams chunks in and out and scores distance", () => {
+  const s = new GameScene({ mode: "endless", seed: 77 });
+  const input = makeInput();
+  run(s, input, 0.5);
+  const w0 = s.map.originX + s.map.w;
+  // teleport along the floor to simulate progress
+  for (let i = 0; i < 12; i++) {
+    s.player.x += 16 * 20;
+    s.player.y = 13 * TILE + TILE - 22 - 200;
+    s.player.vy = 0;
+    s.hazards[0].x = s.player.x - 200;
+    s.updateEndless();
+  }
+  assert.ok(s.map.originX + s.map.w > w0);
+  assert.ok(s.map.originX > 0, "old columns dropped");
+  assert.ok(s.endless.score > 0 && s.endless.best > 100);
+});
+
+test("endless: death ends the run with a game-over message", () => {
+  const s = new GameScene({ mode: "endless", seed: 3 });
+  const input = makeInput();
+  run(s, input, 0.2);
+  s.killPlayer("test");
+  run(s, input, 1.6);
+  assert.equal(s.phase, "failed");
+  assert.ok(s.messages.some((m) => m.type === "gameOver"));
+});
+
+test("taking damage resets the endless multiplier", () => {
+  const s = new GameScene({ mode: "endless", seed: 3 });
+  s.endless.distance = 200;
+  s.endless.best = 200;
+  s.endless.cleanFrom = 0;
+  s.updateEndless();
+  assert.equal(s.endless.multiplier, 5);
+  s.damagePlayer(1, 0);
+  s.updateEndless();
+  assert.equal(s.endless.multiplier, 1);
+});
+
+test("screen shake can be disabled in settings", () => {
+  const s = new GameScene({ levelId: "1-1", settings: { screenShake: false } });
+  s.shake(10, 1);
+  assert.deepEqual(s.shakeOffset, { x: 0, y: 0 });
+});
+
+test("boss weak points are reachable: mech reactor by a standing strike, core heart by a jump", () => {
+  const s = new GameScene({ levelId: "1-3" });
+  const b = s.boss;
+  b.state = "vent";
+  const weak = b.bodies().find((x) => x.weak);
+  const floorY = b.arena.floorY;
+  const standingMelee = { x: b.x - 10, y: floorY - 22 - 2, w: b.w + 20, h: 24 };
+  assert.ok(weak.y < standingMelee.y + standingMelee.h && weak.y + weak.h > standingMelee.y, "standing melee overlaps reactor");
+  const shotY = floorY - 11 - 2;
+  assert.ok(shotY > weak.y && shotY < weak.y + weak.h, "a standing shot hits the reactor");
+  const c = new GameScene({ levelId: "5-3" }).boss;
+  const heart = c.bodies()[0];
+  const jumpTop = c.arena.floorY - 22 - 52; // single jump apex of the player's head
+  assert.ok(heart.y + heart.h > jumpTop, "heart reachable with a jump");
+});
+
+test("movement sounds: footsteps while running, scrape while wall sliding", () => {
+  const s = new GameScene({ levelId: "1-1" });
+  const input = makeInput();
+  for (let i = 0; i < 60; i++) { s.update(DT, input); input.endFrame(); }
+  s.sfxQueue.length = 0;
+  input.hold("right");
+  const heard = new Set();
+  for (let i = 0; i < 120; i++) { s.update(DT, input); input.endFrame(); s.sfxQueue.forEach((n) => heard.add(n)); s.sfxQueue.length = 0; }
+  assert.ok(heard.has("step"), "footsteps while running");
+  s.player.wallSlide = true;
+  s.player.grounded = false;
+  s.scrapeTimer = 0;
+  s.movementSounds(DT);
+  assert.ok(s.sfxQueue.includes("wallSlide"));
+});
+
+test("standing still makes no footstep sounds", () => {
+  const s = new GameScene({ levelId: "1-1" });
+  const input = makeInput();
+  for (let i = 0; i < 60; i++) { s.update(DT, input); input.endFrame(); }
+  s.sfxQueue.length = 0;
+  for (let i = 0; i < 120; i++) { s.update(DT, input); input.endFrame(); }
+  assert.ok(!s.sfxQueue.includes("step"));
+});
+
+test("the gunship's rotor is audible while it is on screen", () => {
+  const s = new GameScene({ levelId: "3-2" });
+  const input = makeInput();
+  const heard = new Set();
+  for (let i = 0; i < 240; i++) { s.update(DT, input); input.endFrame(); s.sfxQueue.forEach((n) => heard.add(n)); s.sfxQueue.length = 0; }
+  assert.ok(heard.has("rotor"));
+});

@@ -1,0 +1,202 @@
+import { VIEW_H } from "../config.js";
+import { makeCanvas, ctx2d, prect, hash2, pline } from "./canvas.js";
+
+/*
+ * Per-world visual themes: procedurally painted parallax layers and tile textures.
+ * Theme ids follow world numbers (1..5); 0 is Endless (a night skyline remix).
+ */
+
+export const THEMES = {
+  0: { name: "endless", sky: ["#090418", "#2b0f3f", "#5a1550"], tile: ["#2c2a45", "#3d3a5e", "#1c1a2e"], edge: "#ff4fd8", accent: "#55ffff", fog: "#ff4fd8" },
+  1: { name: "city", sky: ["#070616", "#1b0f3a", "#4a1d5c"], tile: ["#2a2c46", "#3b3e62", "#1a1b2e"], edge: "#55ffff", accent: "#ff4fd8", fog: "#7a2a8a" },
+  2: { name: "lab", sky: ["#04101a", "#0a2433", "#0f3a4a"], tile: ["#36485a", "#4f6a80", "#202c38"], edge: "#55ffff", accent: "#a07cff", fog: "#1c5a6a" },
+  3: { name: "collapse", sky: ["#14040a", "#3a0d18", "#8a2a1a"], tile: ["#3e3434", "#5a4a48", "#241d1e"], edge: "#ffb347", accent: "#ff3355", fog: "#a0401a" },
+  4: { name: "inferno", sky: ["#100204", "#3a0806", "#a02a06"], tile: ["#3a2420", "#56342a", "#1e1210"], edge: "#ff6a00", accent: "#ffcc33", fog: "#ff4400" },
+  5: { name: "core", sky: ["#020108", "#120a2c", "#2a0f4a"], tile: ["#1e1838", "#2e2556", "#100c20"], edge: "#a07cff", accent: "#ff4fd8", fog: "#6a2aa0" },
+};
+
+const LAYER_W = 512;
+
+function gradient(g, w, h, stops) {
+  const gr = g.createLinearGradient(0, 0, 0, h);
+  stops.forEach((c, i) => gr.addColorStop(i / (stops.length - 1), c));
+  g.fillStyle = gr;
+  g.fillRect(0, 0, w, h);
+}
+
+function skyline(g, seed, baseY, minH, maxH, color, windowColors, density = 0.3) {
+  let x = 0;
+  let i = 0;
+  while (x < LAYER_W) {
+    const w = 18 + Math.floor(hash2(i, 1, seed) * 34);
+    const h = minH + Math.floor(hash2(i, 2, seed) * (maxH - minH));
+    const top = baseY - h;
+    prect(g, x, top, w, VIEW_H - top, color);
+    // antenna / roof details
+    if (hash2(i, 3, seed) < 0.35) prect(g, x + Math.floor(w / 2), top - 8, 1, 8, color);
+    if (hash2(i, 4, seed) < 0.3) prect(g, x + 2, top - 3, w - 4, 3, color);
+    if (windowColors)
+      for (let wy = top + 4; wy < VIEW_H - 4; wy += 5)
+        for (let wx = x + 3; wx < x + w - 3; wx += 4)
+          if (hash2(wx, wy, seed) < density) prect(g, wx, wy, 2, 2, windowColors[Math.floor(hash2(wx, wy, seed + 9) * windowColors.length)]);
+    x += w + Math.floor(hash2(i, 5, seed) * 6);
+    i++;
+  }
+}
+
+export function buildBackground(themeId) {
+  const T = THEMES[themeId] || THEMES[1];
+  const sky = makeCanvas(LAYER_W, VIEW_H);
+  const gs = ctx2d(sky);
+  gradient(gs, LAYER_W, VIEW_H, T.sky);
+  const layers = [];
+  const far = makeCanvas(LAYER_W, VIEW_H);
+  const mid = makeCanvas(LAYER_W, VIEW_H);
+  const near = makeCanvas(LAYER_W, VIEW_H);
+  const gf = ctx2d(far);
+  const gm = ctx2d(mid);
+  const gn = ctx2d(near);
+  const name = T.name;
+
+  // stars
+  if (name !== "inferno" && name !== "lab")
+    for (let i = 0; i < 90; i++) {
+      const x = Math.floor(hash2(i, 0, 7) * LAYER_W);
+      const y = Math.floor(hash2(i, 1, 7) * VIEW_H * 0.6);
+      prect(gs, x, y, 1, 1, hash2(i, 2, 7) < 0.2 ? "#ffffff" : "#8a7ab8");
+    }
+
+  if (name === "city" || name === "endless") {
+    // big moon + distant towers + neon mid-rise + near rooftops with signs
+    for (let y = -20; y < 20; y++)
+      for (let x = -20; x < 20; x++) if (x * x + y * y < 380) prect(gs, 380 + x, 52 + y, 1, 1, x * x + y * y < 250 ? "#f6d8ff" : "#d6a8e8");
+    skyline(gf, 11, VIEW_H, 60, 150, "#1a1236", ["#3a2a6a"], 0.18);
+    skyline(gm, 23, VIEW_H, 40, 120, "#120c26", ["#ff4fd8", "#55ffff", "#ffcc33", "#3a2a6a"], 0.12);
+    skyline(gn, 37, VIEW_H + 10, 20, 70, "#0a0716", null);
+    for (let i = 0; i < 6; i++) {
+      const x = Math.floor(hash2(i, 9, 37) * (LAYER_W - 30));
+      const y = VIEW_H - 40 - Math.floor(hash2(i, 8, 37) * 50);
+      // distant neon signs: dim, vertical, clearly part of the backdrop (not platforms)
+      const c = ["#7a2a6e", "#2a6f7a", "#7a6a2a"][i % 3];
+      prect(gn, x, y, 6, 22, "#07040f");
+      prect(gn, x + 1, y + 1, 4, 20, c);
+      for (let k = 0; k < 4; k++) prect(gn, x + 2, y + 3 + k * 5, 2, 3, "#07040f");
+    }
+  } else if (name === "lab") {
+    // circuitry walls, tanks, pipes
+    for (let i = 0; i < 40; i++) {
+      const x = Math.floor(hash2(i, 0, 3) * LAYER_W);
+      pline(gf, x, 0, x, VIEW_H, "#0c2a38", 2);
+      const y = Math.floor(hash2(i, 1, 3) * VIEW_H);
+      pline(gf, 0, y, LAYER_W, y, "#0b2532", 1);
+    }
+    for (let i = 0; i < 7; i++) {
+      const x = 20 + i * 72;
+      prect(gm, x, 70, 34, 160, "#0e3242");
+      prect(gm, x + 3, 80, 28, 140, "#11505e");
+      prect(gm, x + 6, 90 + (i % 3) * 20, 22, 110, "#1f8a8a");
+      for (let b = 0; b < 6; b++) prect(gm, x + 10 + (b % 3) * 6, 120 + b * 15, 2, 2, "#8affff");
+      prect(gm, x - 2, 64, 38, 8, "#0a2430");
+      prect(gm, x - 2, 228, 38, 8, "#0a2430");
+    }
+    for (let i = 0; i < 5; i++) {
+      const y = 30 + i * 50;
+      prect(gn, 0, y, LAYER_W, 4, "#081a22");
+      prect(gn, 0, y + 1, LAYER_W, 1, "#14404e");
+    }
+  } else if (name === "collapse") {
+    for (let y = -26; y < 26; y++)
+      for (let x = -26; x < 26; x++) if (x * x + y * y < 650) prect(gs, 120 + x, 70 + y, 1, 1, "#ff8a3a");
+    skyline(gf, 51, VIEW_H, 70, 170, "#2a0d14", ["#ff8a3a"], 0.05);
+    // broken, leaning towers
+    for (let i = 0; i < 6; i++) {
+      const x = 30 + i * 85;
+      const h = 90 + Math.floor(hash2(i, 0, 61) * 90);
+      for (let y = 0; y < h; y++) prect(gm, x + Math.floor((y / h) * (i % 2 ? 10 : -10)), VIEW_H - y, 28, 1, "#1a080c");
+      for (let k = 0; k < 4; k++) prect(gm, x + 4 + k * 6, VIEW_H - h + 4, 3, 6, "#1a080c");
+    }
+    for (let i = 0; i < 12; i++) prect(gn, Math.floor(hash2(i, 1, 71) * LAYER_W), VIEW_H - 18 - Math.floor(hash2(i, 2, 71) * 20), 30, 40, "#0d0406");
+  } else if (name === "inferno") {
+    // furnace walls, chains, glowing vents
+    for (let i = 0; i < 9; i++) {
+      const x = i * 60;
+      prect(gf, x, 0, 40, VIEW_H, "#250605");
+      for (let y = 20; y < VIEW_H; y += 40) prect(gf, x + 8, y, 24, 10, "#5a1406");
+    }
+    for (let i = 0; i < 8; i++) {
+      const x = 30 + i * 64;
+      for (let y = 0; y < 120 + (i % 3) * 30; y += 4) prect(gm, x + (y % 8 ? 0 : 1), y, 2, 3, "#3a1208");
+      prect(gm, x - 6, 120 + (i % 3) * 30, 14, 8, "#3a1208");
+    }
+    for (let x = 0; x < LAYER_W; x++) {
+      const h = 18 + Math.sin(x * 0.07) * 6 + Math.sin(x * 0.23) * 3;
+      prect(gn, x, VIEW_H - h, 1, h, "#1c0503");
+    }
+  } else if (name === "core") {
+    // accretion rings painted on the sky; floating shards
+    for (let r = 160; r > 30; r -= 3) {
+      for (let a = 0; a < Math.PI * 2; a += 0.01) {
+        const x = 256 + Math.cos(a) * r * 1.6;
+        const y = 135 + Math.sin(a) * r * 0.35;
+        if (hash2(Math.floor(a * 100), r, 5) < 0.12) prect(gs, x, y, 1, 1, r % 9 === 0 ? "#ff4fd8" : "#5a2a9a");
+      }
+    }
+    for (let i = 0; i < 18; i++) {
+      const x = Math.floor(hash2(i, 0, 81) * LAYER_W);
+      const y = Math.floor(hash2(i, 1, 81) * VIEW_H);
+      const s = 4 + Math.floor(hash2(i, 2, 81) * 10);
+      for (let k = 0; k < s; k++) prect(i % 2 ? gf : gm, x - k / 2, y + k, k + 1, 1, i % 2 ? "#1a1236" : "#2a1b4d");
+    }
+  }
+  layers.push({ canvas: far, k: 0.12 }, { canvas: mid, k: 0.3 }, { canvas: near, k: 0.55 });
+  return { sky, layers, theme: T };
+}
+
+/** 16x16 base textures (4 variants) for solid ground in a theme. */
+export function buildTiles(themeId) {
+  const T = THEMES[themeId] || THEMES[1];
+  const [base, hi, lo] = T.tile;
+  const variants = [];
+  for (let v = 0; v < 4; v++) {
+    const c = makeCanvas(16, 16);
+    const g = ctx2d(c);
+    prect(g, 0, 0, 16, 16, base);
+    for (let y = 0; y < 16; y++)
+      for (let x = 0; x < 16; x++) {
+        const n = hash2(x, y, v + themeId * 10);
+        if (n < 0.08) prect(g, x, y, 1, 1, lo);
+        else if (n > 0.95) prect(g, x, y, 1, 1, hi);
+      }
+    switch (T.name) {
+      case "lab":
+        prect(g, 0, 0, 16, 1, hi);
+        prect(g, 0, 15, 16, 1, lo);
+        prect(g, 0, 0, 1, 16, hi);
+        prect(g, 15, 0, 1, 16, lo);
+        prect(g, 2, 2, 1, 1, "#9ab8cc");
+        prect(g, 13, 2, 1, 1, "#9ab8cc");
+        prect(g, 2, 13, 1, 1, "#9ab8cc");
+        prect(g, 13, 13, 1, 1, "#9ab8cc");
+        if (v === 1) prect(g, 4, 7, 8, 2, "#1d6b7a");
+        break;
+      case "inferno":
+        if (v % 2 === 0) pline(g, 2, 3 + v, 13, 11, "#ff6a00");
+        if (v === 3) pline(g, 4, 14, 9, 6, "#a02a06");
+        break;
+      case "collapse":
+        pline(g, 1, 1 + v * 3, 8 + v, 9, lo);
+        prect(g, 0, 7, 16, 1, lo);
+        break;
+      case "core":
+        if (v < 2) pline(g, 3, 13, 12, 2 + v * 4, "#5a2a9a");
+        break;
+      default:
+        prect(g, 0, 7, 16, 1, lo);
+        prect(g, 7, 0, 1, 7, lo);
+        prect(g, 3, 8, 1, 8, lo);
+        if (v === 2) prect(g, 10, 10, 3, 2, T.accent);
+    }
+    variants.push(c);
+  }
+  return { variants, theme: T };
+}
