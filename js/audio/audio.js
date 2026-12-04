@@ -229,6 +229,14 @@ export class AudioSystem {
   stopMusic() {
     this.wanted = null;
     this.track = null;
+    // Actually stop the scheduler: without this the 25 ms interval kept
+    // waking ~40x/s for the life of the page, early-returning in schedule().
+    // playMusic() recreates the interval on demand (it only creates one
+    // when this.timer is null), so start -> stop -> start works cleanly.
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
   }
 
   schedule() {

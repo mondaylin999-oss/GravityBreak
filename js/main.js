@@ -45,6 +45,9 @@ class Game {
     this.menuTheme = 1;
     this.dialog = null;
     this.fps = { frames: 0, time: 0, value: 60 };
+    // Debug/QA handle (window.__gb) is opt-in via ?debug only — it must not
+    // be exposed on the production site, where it would allow save tampering.
+    this.debug = new URLSearchParams(window.location.search).has("debug");
     this.isTouch = matchMedia("(pointer: coarse)").matches || "ontouchstart" in window;
     this.applySettings();
     this.setupTouch();
@@ -53,6 +56,12 @@ class Game {
     document.addEventListener("fullscreenchange", () => this.fit());
     document.addEventListener("visibilitychange", () => {
       if (document.hidden && this.state === "playing") this.pause();
+    });
+    // Desktop: clicking another window/app does not hide the tab, so pause on
+    // window blur too. pause() itself guards on state, so menus/dialogue are
+    // unaffected — this only fires while actually playing.
+    window.addEventListener("blur", () => {
+      if (this.state === "playing") this.pause();
     });
     this.fit();
     this.show("boot");
@@ -71,8 +80,14 @@ class Game {
 
   toggleFullscreen() {
     const el = document.documentElement;
-    if (!document.fullscreenElement) (el.requestFullscreen ? el.requestFullscreen() : Promise.reject()).catch(() => this.toast("FULLSCREEN NOT AVAILABLE"));
-    else document.exitFullscreen();
+    if (!document.fullscreenElement) {
+      // requestFullscreen() may be missing entirely, or may return undefined
+      // instead of a Promise (older Safari). Normalise both cases to a
+      // Promise so .catch always exists, and a missing method still shows
+      // the "not available" toast instead of throwing.
+      const request = typeof el.requestFullscreen === "function" ? el.requestFullscreen() : Promise.reject(new Error("Fullscreen not supported"));
+      Promise.resolve(request).catch(() => this.toast("FULLSCREEN NOT AVAILABLE"));
+    } else document.exitFullscreen();
     setTimeout(() => this.state !== "playing" && this.currentScreenName === "settings" && this.show("settings", this.screenFrom), 150);
   }
 
@@ -572,7 +587,7 @@ class Game {
     if (this.scene) this.renderer.render(this.scene, { noHud: this.state === "dialog" && this.scene.phase === "play" && this.scene.stats.time === 0 });
     else if (this.currentScreenName === "story") this.renderWorldMap(dt);
     else this.renderMenuBackdrop(dt);
-    window.__gb = this; // handy for debugging / automated QA
+    if (this.debug) window.__gb = this; // handy for debugging / automated QA (?debug only)
     requestAnimationFrame((tt) => this.frame(tt));
   }
 

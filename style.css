@@ -461,13 +461,17 @@ input.name {
 #touch button {
   pointer-events: auto;
   position: absolute;
-  width: 34px;
-  height: 34px;
+  /* Fix Pass 1 (B8, partial): targets raised from 34px toward the 44px
+     platform minimum (Apple HIG / Material). Positions below were
+     re-spaced so the larger buttons do not overlap; the clusters still
+     fit inside the 480x270 stage. Full touch redesign is a later pass. */
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   border: 1px solid rgba(85, 255, 255, 0.5);
   background: rgba(20, 12, 44, 0.45);
   color: rgba(244, 241, 255, 0.85);
-  font-size: 7px;
+  font-size: 8px;
   letter-spacing: 0;
   padding: 0;
   touch-action: none;
@@ -482,59 +486,60 @@ input.name {
 }
 
 #touch .pad .t-left {
-  left: 8px;
-  bottom: 30px;
+  left: 4px;
+  bottom: 36px;
 }
 #touch .pad .t-right {
-  left: 66px;
-  bottom: 30px;
+  left: 76px;
+  bottom: 36px;
 }
 #touch .pad .t-up {
-  left: 37px;
-  bottom: 60px;
+  left: 40px;
+  bottom: 72px;
 }
 #touch .pad .t-down {
-  left: 37px;
-  bottom: 2px;
+  left: 40px;
+  bottom: 4px;
 }
 #touch .acts .t-jump {
   right: 8px;
-  bottom: 10px;
-  width: 40px;
-  height: 40px;
+  bottom: 8px;
+  width: 48px;
+  height: 48px;
   border-color: var(--cyan);
 }
 #touch .acts .t-dash {
-  right: 54px;
+  right: 62px;
   bottom: 6px;
   border-color: var(--pink);
 }
 #touch .acts .t-atk {
-  right: 50px;
-  bottom: 44px;
-}
-#touch .acts .t-shot {
-  right: 12px;
+  right: 58px;
   bottom: 56px;
 }
+#touch .acts .t-shot {
+  right: 10px;
+  bottom: 62px;
+}
 #touch .acts .t-grav {
-  right: 92px;
-  bottom: 24px;
+  right: 110px;
+  bottom: 28px;
   border-color: #a07cff;
 }
 #touch .acts .t-hook {
-  right: 88px;
-  bottom: 62px;
+  right: 106px;
+  bottom: 76px;
 }
 #touch .acts .t-sprint {
-  right: 132px;
-  bottom: 8px;
+  right: 158px;
+  bottom: 10px;
 }
 #touch .t-pause {
   right: 6px;
   top: 34px;
-  width: 22px !important;
-  height: 22px !important;
+  /* Was 22x22 — raised to the same 44px minimum as the other controls. */
+  width: 44px !important;
+  height: 44px !important;
 }
 
 /* ------------------------------------------------------------------ world map */
