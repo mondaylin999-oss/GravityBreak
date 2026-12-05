@@ -33,13 +33,14 @@ import { parseLevel } from "../js/levels/format.js";
 import { LEVELS, abilitiesForLevel, getLevel } from "../js/levels/levelManager.js";
 import { T } from "../js/engine/tilemap.js";
 import { overlaps, sign } from "../js/engine/math.js";
-import { TILE, VIEW_W, VIEW_H } from "../js/config.js";
+import { TILE, VIEW_W, VIEW_H, PLAYER } from "../js/config.js";
 import { ChaseWall, RisingLava, Helicopter, Debris, electricState, ELECTRIC_CYCLE } from "../js/game/hazards.js";
 import { createRng, hashString } from "../js/engine/rng.js";
 
 const DT = 1 / 120; // the game's fixed step (js/main.js)
 
 /* ------------------------------------------------------------------ shared helpers */
+/** The horizontal melee box, for brain decisions. The brains never aim (no up/down + melee action), so the player's real meleeBox() is horizontal for them too — this copy must stay in sync with Player.meleeBox()'s "side" case. */
 function meleeBoxFor(p) {
   const w = 20;
   return { x: p.facing > 0 ? p.x + p.w - 2 : p.x - w + 2, y: p.y - 2, w, h: p.h + 2 };
@@ -1013,7 +1014,7 @@ function makeInput(a, first, step) {
     released: () => false,
   };
 }
-const SNAP_KEYS = ["x", "y", "w", "h", "vx", "vy", "facing", "gravDir", "g", "zeroG", "grounded", "wasGrounded", "coyote", "jumpBuffer", "jumpsLeft", "jumpCut", "wallDir", "wallSlide", "wallLock", "wallRunTimer", "wallRunUsed", "dashTimer", "dashCooldown", "dashDir", "sliding", "slideTimer", "hanging", "hangDir", "hangTileX", "hangEdge", "hangCooldown", "flipCooldown", "flipsLeft", "airTime", "landTimer"];
+const SNAP_KEYS = ["x", "y", "w", "h", "vx", "vy", "facing", "gravDir", "g", "zeroG", "grounded", "wasGrounded", "coyote", "jumpBuffer", "jumpsLeft", "jumpCut", "wallDir", "wallSlide", "wallLock", "wallRunTimer", "wallRunUsed", "dashTimer", "dashCooldown", "dashDir", "sliding", "slideTimer", "hanging", "hangDir", "hangTileX", "hangEdge", "hangCooldown", "flipCooldown", "flipsLeft", "airTime", "landTimer", "meleeAim", "meleeFinisher", "meleeCombo", "meleeComboTimer", "chargeTimer", "charging", "chargeHalfSignalled", "afterglow"];
 function snap(p) {
   const s = {};
   for (const k of SNAP_KEYS) s[k] = p[k];
@@ -1545,13 +1546,22 @@ const snapEnemy = (e) => {
   }
   return s;
 };
-const snapPool = (pool) => pool.items.filter((it) => it.active).map((it) => ({ ...it }));
+const snapPool = (pool) =>
+  pool.items
+    .filter((it) => it.active)
+    .map((it) => {
+      const c = { ...it };
+      // A piercing bolt's hit set is per-projectile state: clone it, or two
+      // search nodes would share (and corrupt) each other's hit memory.
+      if (it.hits) c.hits = new Set(it.hits);
+      return c;
+    });
 function loadPool(pool, arr) {
   for (const it of pool.items) it.active = false;
   arr.forEach((s, i) => Object.assign(pool.items[i], s));
 }
 
-/** One step of GameScene.combat() (boss parts omitted), against the stub scene. */
+/** One step of GameScene.combat() (boss parts omitted), against the stub scene. Mirrors the game's melee combo (3rd chained hit = finisher) and piercing bolts — if the game changes, this replica must change with it. */
 function combatStep(p, enemies, pool, stub, rec, damageFromCombat) {
   const melee = p.meleeBox();
   enemies.forEach((e, i) => {
@@ -1559,7 +1569,7 @@ function combatStep(p, enemies, pool, stub, rec, damageFromCombat) {
     if (melee && !p.meleeHits.has(i) && overlaps(melee, e)) {
       p.meleeHits.add(i);
       rec.engaged.add(i);
-      e.hurt(1, p.cx, stub);
+      if (e.hurt(p.meleeDamage(), p.cx, stub)) p.noteMeleeHit();
     }
     if (p.dashing && !p.dashHits.has(i) && overlaps(p, e)) {
       p.dashHits.add(i);
@@ -1585,8 +1595,19 @@ function combatStep(p, enemies, pool, stub, rec, damageFromCombat) {
       for (let i = 0; i < enemies.length; i++) {
         const e = enemies[i];
         if (!e.dead && overlaps(pr, e)) {
+          // Piercing bolts pass through enemies they damage (hit indices
+          // tracked per projectile); a shielded enemy stops the bolt.
+          if (pr.pierce && pr.hits?.has(i)) continue;
           rec.engaged.add(i);
-          e.hurt(pr.dmg, pr.x, stub, 0.6);
+          const landed = e.hurt(pr.dmg, pr.x, stub, 0.6);
+          if (!landed) {
+            pr.active = false;
+            break;
+          }
+          if (pr.pierce) {
+            pr.hits?.add(i);
+            continue;
+          }
           pr.active = false;
           break;
         }
@@ -1595,7 +1616,7 @@ function combatStep(p, enemies, pool, stub, rec, damageFromCombat) {
       for (const q of pool.items) {
         if (q.active && q.owner === "enemy" && q.hp > 0 && overlaps(pr, q)) {
           q.active = false;
-          pr.active = false;
+          if (!pr.pierce) pr.active = false;
           break;
         }
       }
@@ -1725,7 +1746,13 @@ export function combatCheck(def, { maxExpansions = 300000, seed = hashString(def
       p.update(PDT, makeCombatInput(a, i === 0, i), world);
       for (const ev of p.events) {
         if (ev.name === "shot") {
-          pool.spawn({ x: ev.x - 4, y: ev.y - 3, vx: ev.dir * 340, vy: 0, w: 9, h: 6, owner: "player", kind: "energy", dmg: 1, life: 0.9 });
+          // Aimed bolts mirror GameScene.handlePlayerEvents (Evolution Pass 3).
+          const horiz = ev.dy === 0;
+          pool.spawn({ x: horiz ? ev.x - 4 : ev.x - 3, y: horiz ? ev.y - 3 : ev.y - 4, vx: ev.dx * 340, vy: ev.dy * 340, w: horiz ? 9 : 6, h: horiz ? 6 : 9, owner: "player", kind: "energy", dmg: 1, life: 0.9 });
+          rec.shots++;
+        } else if (ev.name === "chargedShot") {
+          const horiz = ev.dy === 0;
+          pool.spawn({ x: horiz ? ev.x - 6 : ev.x - 4, y: horiz ? ev.y - 4 : ev.y - 6, vx: ev.dx * 420, vy: ev.dy * 420, w: horiz ? 13 : 8, h: horiz ? 8 : 13, owner: "player", kind: "energy", dmg: PLAYER.chargedShotDmg, life: 1.2, pierce: true, hits: new Set() });
           rec.shots++;
         } else if (ev.name === "melee") rec.swings++;
       }
@@ -1789,7 +1816,7 @@ export function combatCheck(def, { maxExpansions = 300000, seed = hashString(def
     // a fingerprint of the whole path prefix (the debris-key lesson from Pass 9)
     // and fragmented the guardian probes into an out-of-memory flood (Pass 12).
     const pk = state.pr.filter((pr) => pr.owner === "enemy" && Math.abs(pr.x - p.x) < 220 && Math.abs(pr.y - p.y) < 160).length;
-    return `${Math.floor(p.x / 6)},${Math.floor(p.y / 6)},${p.g},${p.grounded ? 1 : 0},${p.jumpsLeft},${p.flipsLeft},${p.dashCooldown > 0 ? 1 : 0},${Math.sign(Math.round(p.vx / 60))},${p.vy * p.g < -50 ? -1 : p.vy * p.g > 50 ? 1 : 0},${p.grapple ? 1 : 0},${p.abilities.size},${p.hanging ? 1 : 0},${level.zones.some((z) => z.type === "anomaly") || movers.length ? Math.floor(t / 0.8) % 8 : 0},hp${p.hp},en${Math.floor(p.energy / 20)},${p.iframes > 0 ? 1 : 0}${hz ? `,${hz.keyPart(state.hz, p, t)}` : ""}${col.keyPart(state.col, p)}${ek}|pr${pk}`;
+    return `${Math.floor(p.x / 6)},${Math.floor(p.y / 6)},${p.g},${p.grounded ? 1 : 0},${p.jumpsLeft},${p.flipsLeft},${p.dashCooldown > 0 ? 1 : 0},${Math.sign(Math.round(p.vx / 60))},${p.vy * p.g < -50 ? -1 : p.vy * p.g > 50 ? 1 : 0},${p.grapple ? 1 : 0},${p.abilities.size},${p.hanging ? 1 : 0},${level.zones.some((z) => z.type === "anomaly") || movers.length ? Math.floor(t / 0.8) % 8 : 0},hp${p.hp},en${Math.floor(p.energy / 20)},cb${p.meleeCombo},${p.iframes > 0 ? 1 : 0}${hz ? `,${hz.keyPart(state.hz, p, t)}` : ""}${col.keyPart(state.col, p)}${ek}|pr${pk}`;
   };
   const targetMaxHp = probe >= 0 ? initialState.en[probe].hp : 0;
   const open = [{ s: snapCombat(start), t: 0, st: initialState, d: 0, parent: null, action: null, kills: 0, thp: targetMaxHp, f: 0 }];

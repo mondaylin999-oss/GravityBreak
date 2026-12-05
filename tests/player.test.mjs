@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Player } from "../js/entities/player.js";
-import { ALL_ABILITIES, PHYS, TILE } from "../js/config.js";
+import { ALL_ABILITIES, PHYS, PLAYER, TILE } from "../js/config.js";
 import { worldFrom, makeInput, step } from "./helpers.mjs";
 
 const FLOOR_ROOM = [
@@ -676,4 +676,206 @@ test("zone-forced gravity does not spend the player's flip (Evolution 2)", () =>
   p.update(1 / 120, input, w);
   assert.ok(p.events.some((e) => e.name === "flipDenied"), "denied inside forcing zone");
   assert.equal(p.flipsLeft, 1);
+});
+
+// ---- combat depth (Evolution Pass 3) ----
+
+test("melee aims up with UP held and down while airborne (Evolution 3)", () => {
+  const w = worldFrom(FLOOR_ROOM);
+  const p = spawn(w);
+  const input = makeInput();
+  // Up-aim: the box sits above the head, centred on the player.
+  input.hold("up");
+  input.tap("melee");
+  p.update(1 / 120, input, w);
+  assert.equal(p.meleeAim, "up");
+  const up = p.meleeBox();
+  assert.ok(up.y + up.h <= p.y + 2, `up box above the head: ${JSON.stringify(up)} vs p.y=${p.y}`);
+  assert.ok(Math.abs(up.x + up.w / 2 - p.cx) < 1, "up box centred on the player");
+  input.endFrame();
+  input.release("up");
+  // Down-aim only in the air: jump, then hold DOWN + swing mid-air.
+  step(p, input, w, 0.35); // let the first swing's cooldown lapse
+  input.tap("jump");
+  step(p, input, w, 0.3);
+  assert.equal(p.grounded, false, "airborne for the down-aim");
+  input.hold("down");
+  input.tap("melee");
+  p.update(1 / 120, input, w);
+  assert.equal(p.meleeAim, "down");
+  const down = p.meleeBox();
+  assert.ok(down.y >= p.y + p.h - 2, `down box below the feet: ${JSON.stringify(down)}`);
+  input.endFrame();
+  input.release("down");
+  // Grounded + DOWN stays horizontal: DOWN must never fight the slide.
+  step(p, input, w, 0.8);
+  assert.equal(p.grounded, true);
+  input.hold("down");
+  input.tap("melee");
+  p.update(1 / 120, input, w);
+  assert.equal(p.meleeAim, "side", "grounded down-melee stays horizontal");
+});
+
+test("up-aim follows gravity: away from the floor, not the screen (Evolution 3)", () => {
+  const w = worldFrom(FLOOR_ROOM);
+  const p = new Player(4 * TILE, 2 * TILE, ALL_ABILITIES);
+  p.gravDir = -1; // standing on the ceiling: "up" is screen-down
+  const input = makeInput();
+  step(p, input, w, 0.6);
+  assert.equal(p.grounded, true, "landed on the ceiling");
+  assert.equal(p.g, -1);
+  input.hold("up");
+  input.tap("melee");
+  p.update(1 / 120, input, w);
+  assert.equal(p.meleeAim, "up");
+  const box = p.meleeBox();
+  assert.ok(box.y >= p.y + p.h - 2, `ceiling up-aim reaches below the body: ${JSON.stringify(box)}`);
+});
+
+test("shot aims with UP held and stays horizontal otherwise (Evolution 3)", () => {
+  const w = worldFrom(FLOOR_ROOM);
+  const p = spawn(w);
+  const input = makeInput();
+  input.hold("up");
+  input.tap("shot");
+  p.update(1 / 120, input, w);
+  const ev = p.events.find((e) => e.name === "shot");
+  assert.ok(ev, "shot fired");
+  assert.equal(ev.dx, 0);
+  assert.equal(ev.dy, -1, "up-aim shoots away from the floor");
+  assert.equal(ev.aim, "up");
+  input.endFrame();
+  input.release("up");
+  // A plain tap is unchanged: horizontal, facing direction.
+  const p2 = spawn(w);
+  const input2 = makeInput();
+  input2.tap("shot");
+  p2.update(1 / 120, input2, w);
+  const ev2 = p2.events.find((e) => e.name === "shot");
+  assert.ok(ev2, "tap shot fires on press");
+  assert.deepEqual([ev2.dx, ev2.dy], [1, 0]);
+});
+
+test("melee combo: third chained hit is a 2-damage finisher, window expiry resets (Evolution 3)", () => {
+  const w = worldFrom(FLOOR_ROOM);
+  const p = spawn(w);
+  assert.equal(p.meleeDamage(), 1, "first hit deals 1");
+  assert.equal(p.noteMeleeHit(), false, "first hit is not a finisher");
+  assert.equal(p.meleeCombo, 1);
+  assert.equal(p.meleeDamage(), 1, "second hit still deals 1");
+  assert.equal(p.noteMeleeHit(), false);
+  assert.equal(p.meleeCombo, 2);
+  // The next swing is the finisher: the flag is set at swing time.
+  const input = makeInput();
+  input.tap("melee");
+  p.update(1 / 120, input, w);
+  assert.equal(p.meleeFinisher, true, "third swing is the finisher");
+  assert.equal(p.meleeDamage(), PLAYER.comboFinisherDmg);
+  assert.equal(p.noteMeleeHit(), true, "landing the finisher reports it");
+  assert.equal(p.meleeCombo, 0, "chain resets after the finisher");
+  assert.equal(p.meleeFinisher, false);
+  // A chain left alone lapses when the window expires.
+  p.noteMeleeHit();
+  assert.equal(p.meleeCombo, 1);
+  step(p, makeInput(), w, PLAYER.comboWindow + 0.1);
+  assert.equal(p.meleeCombo, 0, "combo lapsed after the window");
+});
+
+test("taking damage breaks the melee combo chain (Evolution 3)", () => {
+  const w = worldFrom(FLOOR_ROOM);
+  const p = spawn(w);
+  p.noteMeleeHit();
+  p.noteMeleeHit();
+  assert.equal(p.meleeCombo, 2, "chain built to the finisher");
+  assert.equal(p.takeDamage(1, p.cx + 10), true);
+  assert.equal(p.meleeCombo, 0, "getting hit resets the chain");
+  assert.equal(p.meleeComboTimer, 0);
+});
+
+test("a landed down-stab bounces the player back up — the pogo (Evolution 3)", () => {
+  const w = worldFrom(FLOOR_ROOM);
+  const p = spawn(w);
+  const input = makeInput();
+  input.tap("jump");
+  step(p, input, w, 0.35); // rising, then falling toward the floor
+  assert.equal(p.grounded, false, "airborne for the stab");
+  input.hold("down");
+  input.tap("melee");
+  p.update(1 / 120, input, w);
+  input.endFrame();
+  assert.equal(p.meleeAim, "down");
+  p.vy = 200; // falling onto the target when the stab connects
+  p.noteMeleeHit();
+  assert.equal(p.vy, -PHYS.pogoVel * p.g, "bounce velocity is against gravity");
+  // A grounded down-aim is a plain side swing and never bounces.
+  const p2 = spawn(w);
+  p2.meleeAim = "side";
+  p2.vy = 0;
+  p2.noteMeleeHit();
+  assert.equal(p2.vy, 0, "no bounce from a side swing");
+});
+
+test("holding shot charges a piercing bolt that fires at full charge (Evolution 3)", () => {
+  const w = worldFrom(FLOOR_ROOM);
+  const p = spawn(w);
+  const input = makeInput();
+  input.tap("shot"); // press + keep holding
+  p.update(1 / 120, input, w);
+  input.endFrame();
+  assert.ok(p.events.some((e) => e.name === "shot"), "tap shot fires at once");
+  assert.equal(p.charging, true, "holding starts the charge");
+  let sawCharged = false;
+  let sawHalf = false;
+  for (let i = 0; i < Math.round(0.55 / (1 / 120)); i++) {
+    p.update(1 / 120, input, w);
+    if (p.events.some((e) => e.name === "chargedShot")) sawCharged = true;
+    if (p.events.some((e) => e.name === "chargeHalf")) sawHalf = true;
+    input.endFrame();
+  }
+  assert.ok(sawHalf, "half-charge tick fires");
+  assert.ok(sawCharged, "charged bolt fires at full charge");
+  assert.equal(p.charging, false, "charge spent");
+  // 100 - 20 (tap) - 40 (bolt) + regen over ~0.55 s at 16/s.
+  assert.ok(p.energy > 40 && p.energy < 56, `charged bolt costs 40 (energy ${p.energy})`);
+  // Still holding: no second bolt without a fresh press.
+  let second = false;
+  for (let i = 0; i < Math.round(0.6 / (1 / 120)); i++) {
+    p.update(1 / 120, input, w);
+    if (p.events.some((e) => e.name === "chargedShot")) second = true;
+    input.endFrame();
+  }
+  assert.equal(second, false, "no second bolt while still holding");
+});
+
+test("releasing shot before full charge cancels it with no bolt (Evolution 3)", () => {
+  const w = worldFrom(FLOOR_ROOM);
+  const p = spawn(w);
+  const input = makeInput();
+  input.tap("shot");
+  p.update(1 / 120, input, w);
+  input.endFrame();
+  step(p, input, w, 0.2);
+  input.release("shot");
+  let sawCharged = false;
+  for (let i = 0; i < Math.round(0.4 / (1 / 120)); i++) {
+    p.update(1 / 120, input, w);
+    if (p.events.some((e) => e.name === "chargedShot")) sawCharged = true;
+    input.endFrame();
+  }
+  assert.equal(sawCharged, false, "early release fires no bolt");
+  assert.equal(p.charging, false, "charge cancelled on release");
+});
+
+test("gravity flip leaves an afterglow trail (Evolution 3)", () => {
+  const w = worldFrom(FLOOR_ROOM);
+  const p = spawn(w);
+  const input = makeInput();
+  input.tap("gravity");
+  p.update(1 / 120, input, w);
+  assert.ok(p.events.some((e) => e.name === "gravity"));
+  assert.ok(p.afterglow > 0, "afterglow set on flip");
+  step(p, input, w, 0.1);
+  assert.ok(p.trail.length > 0, "trail sampled during afterglow");
+  step(p, input, w, 0.5);
+  assert.equal(p.afterglow, 0, "afterglow expires");
 });

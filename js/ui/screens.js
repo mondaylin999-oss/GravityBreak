@@ -245,6 +245,7 @@ export function controlsScreen(game, from = "main") {
       h("h2", {}, "CONTROLS"),
       h("div", { class: "panel scroll" }, grid),
       h("div", { class: "small" }, "Click a key slot, then press the new key. Gamepad: A jump · X attack · Y shot · B dash · LB gravity · RB grapple · triggers sprint."),
+      h("div", { class: "small" }, "Aim melee and shots with ↑, or ↓ in mid-air — a down-stab bounces off enemies. Land 3 melee hits in a row (without taking damage) for a finisher. Hold the shot button after firing to charge a piercing bolt."),
       h(
         "div",
         { class: "menu row" },

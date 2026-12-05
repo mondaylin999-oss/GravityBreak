@@ -45,7 +45,7 @@ function makeInput(a, first, step) {
   };
 }
 
-const SNAP_KEYS = ["x", "y", "w", "h", "vx", "vy", "facing", "gravDir", "g", "zeroG", "grounded", "wasGrounded", "coyote", "jumpBuffer", "jumpsLeft", "jumpCut", "wallDir", "wallSlide", "wallLock", "wallRunTimer", "wallRunUsed", "dashTimer", "dashCooldown", "dashDir", "sliding", "slideTimer", "hanging", "hangDir", "hangTileX", "hangEdge", "hangCooldown", "flipCooldown", "flipsLeft", "airTime", "landTimer"];
+const SNAP_KEYS = ["x", "y", "w", "h", "vx", "vy", "facing", "gravDir", "g", "zeroG", "grounded", "wasGrounded", "coyote", "jumpBuffer", "jumpsLeft", "jumpCut", "wallDir", "wallSlide", "wallLock", "wallRunTimer", "wallRunUsed", "dashTimer", "dashCooldown", "dashDir", "sliding", "slideTimer", "hanging", "hangDir", "hangTileX", "hangEdge", "hangCooldown", "flipCooldown", "flipsLeft", "airTime", "landTimer", "meleeAim", "meleeFinisher", "meleeCombo", "meleeComboTimer", "chargeTimer", "charging", "chargeHalfSignalled", "afterglow"];
 function snap(p) {
   const s = {};
   for (const k of SNAP_KEYS) s[k] = p[k];

@@ -297,7 +297,7 @@ export const LEVEL_2_3 = {
     { who: "ECHO", text: "It'll flip the room's gravity — watch for the purple warning flash and flip with it. Hit it when it lands after teleporting." },
   ],
   outro: [
-    { who: "ECHO", text: "I've adapted the Warden's emitter: press K to fire an energy shot. It drains energy, which recharges over time." },
+    { who: "ECHO", text: "I've adapted the Warden's emitter: press K to fire an energy shot. Aim it with the direction you hold — even straight up — and keep K held to charge a piercing bolt. Shots drain energy, which recharges over time." },
     { who: "ECHO", text: "Kai... the readings above are terrible. The engine overload is tearing the city's towers apart." },
   ],
 };

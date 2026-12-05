@@ -60,6 +60,17 @@ export class Player {
     this.meleeTimer = 0;
     this.meleeCooldown = 0;
     this.meleeHits = new Set();
+    // Evolution Pass 3 — combat depth (§2.1–2.3): aim of the current swing
+    // ("side" | "up" | "down"), whether it is the combo finisher, the
+    // landed-hit chain, and the charged-shot state.
+    this.meleeAim = "side";
+    this.meleeFinisher = false;
+    this.meleeCombo = 0; // landed melee hits in the current chain (0–2)
+    this.meleeComboTimer = 0;
+    this.chargeTimer = 0; // seconds the shot button has been held this press
+    this.charging = false; // a charge is building (cleared on release / fire)
+    this.chargeHalfSignalled = false;
+    this.afterglow = 0; // flip trail timer (Evolution Pass 3, §3.3)
     this.shotCooldown = 0;
     this.landTimer = 0;
     this.squash = 1; // visual only: >1 stretched (jump), <1 squashed (land); renderer reads it
@@ -120,6 +131,10 @@ export class Player {
     this.hurtTimer = PLAYER.hurtLock;
     this.grapple = null;
     this.hanging = false;
+    // Evolution Pass 3: taking damage breaks the melee combo chain —
+    // the finisher has to be earned without getting hit.
+    this.meleeCombo = 0;
+    this.meleeComboTimer = 0;
     const dir = fromX === null ? -this.facing : sign(this.cx - fromX) || -this.facing;
     this.vx = dir * 170 * knock;
     this.vy = -170 * this.g * knock;
@@ -138,11 +153,63 @@ export class Player {
     this.emit("death");
   }
 
-  /** Attack hitbox (in front) while the melee swing is active. */
+  /** Attack hitbox while the melee swing is active (aimed: see aimDir). */
   meleeBox() {
     if (this.meleeTimer <= 0) return null;
-    const w = 20;
+    const reach = this.meleeFinisher ? 26 : 20;
+    if (this.meleeAim === "up" || this.meleeAim === "down") {
+      // "Up" is away from the floor (against gravity); "down" is toward it.
+      const toward = this.meleeAim === "up" ? -this.g : this.g;
+      const y = toward > 0 ? this.y + this.h - 2 : this.y - reach + 2;
+      return { x: this.cx - 10, y, w: 20, h: reach };
+    }
+    const w = reach;
     return { x: this.facing > 0 ? this.x + this.w - 2 : this.x - w + 2, y: this.y - 2, w, h: this.h + 2 };
+  }
+
+  /**
+   * Aim for the next attack, gravity-relative: holding UP aims away from
+   * the floor (against gravity — the "sky" from the player's perspective,
+   * whichever way the world is flipped); holding DOWN while airborne aims
+   * at the floor for pogo-style down-stabs. On the ground DOWN stays
+   * horizontal so it never fights the slide.
+   */
+  aimDir(input) {
+    if (input.held("up")) return "up";
+    if (input.held("down") && !this.grounded) return "down";
+    return "side";
+  }
+
+  /** Aim unit vector + muzzle point for the next bolt. */
+  shotEvent(input) {
+    const aim = this.aimDir(input);
+    if (aim === "up") return { x: this.cx, y: this.g > 0 ? this.y : this.y + this.h, dx: 0, dy: -this.g, aim };
+    if (aim === "down") return { x: this.cx, y: this.g > 0 ? this.y + this.h : this.y, dx: 0, dy: this.g, aim };
+    return { x: this.facing > 0 ? this.x + this.w : this.x, y: this.cy - 2, dx: this.facing, dy: 0, aim };
+  }
+
+  /** Damage the current melee swing deals: the 3rd chained hit is the finisher. Pure read — the scene calls noteMeleeHit() only once the hit actually lands (a shielded enemy doesn't advance the chain). */
+  meleeDamage() {
+    return this.meleeFinisher ? PLAYER.comboFinisherDmg : 1;
+  }
+
+  /** Record a landed melee hit. Returns true when it was the finisher (chain resets; the scene plays the finisher juice directly — this is called from combat(), after the event drain, so it must not emit an event). */
+  noteMeleeHit() {
+    // Pogo (Evolution Pass 3, §2.1): a down-stab that connects while
+    // airborne bounces the player back up — the down-aim's whole point.
+    if (this.meleeAim === "down" && !this.grounded) {
+      this.vy = -PHYS.pogoVel * this.g;
+      this.jumpCut = false;
+    }
+    if (this.meleeFinisher) {
+      this.meleeCombo = 0;
+      this.meleeComboTimer = 0;
+      this.meleeFinisher = false;
+      return true;
+    }
+    this.meleeCombo = Math.min(2, this.meleeCombo + 1);
+    this.meleeComboTimer = PLAYER.comboWindow;
+    return false;
   }
 
   update(dt, input, world) {
@@ -169,6 +236,10 @@ export class Player {
     this.hangCooldown = Math.max(0, this.hangCooldown - dt);
     this.meleeCooldown = Math.max(0, this.meleeCooldown - dt);
     this.meleeTimer = Math.max(0, this.meleeTimer - dt);
+    // The combo chain lapses if no hit lands inside the window.
+    this.meleeComboTimer = Math.max(0, this.meleeComboTimer - dt);
+    if (this.meleeComboTimer <= 0) this.meleeCombo = 0;
+    this.afterglow = Math.max(0, this.afterglow - dt);
     this.shotCooldown = Math.max(0, this.shotCooldown - dt);
     this.landTimer = Math.max(0, this.landTimer - dt);
     this.skidTimer = Math.max(0, this.skidTimer - dt);
@@ -222,6 +293,8 @@ export class Player {
 
     // ---- combat inputs
     if (!locked && input.pressed("melee") && this.has("melee") && this.meleeCooldown <= 0 && !this.hanging) {
+      this.meleeAim = this.aimDir(input);
+      this.meleeFinisher = this.meleeCombo >= 2;
       this.meleeTimer = PLAYER.meleeTime;
       this.meleeCooldown = PLAYER.meleeCooldown;
       this.meleeHits.clear();
@@ -231,8 +304,38 @@ export class Player {
       if (this.energy >= PLAYER.shotCost) {
         this.energy -= PLAYER.shotCost;
         this.shotCooldown = PLAYER.shotCooldown;
-        this.emit("shot", { x: this.facing > 0 ? this.x + this.w : this.x, y: this.cy - 2, dir: this.facing });
+        this.emit("shot", this.shotEvent(input));
+        // Holding the button charges a piercing bolt, fired automatically
+        // at full charge (Evolution Pass 3, §2.3). The tap shot above
+        // already fired, so a tap costs nothing extra; the charge is the
+        // hold's reward, and it auto-fires so tap-to-fire input (bots,
+        // gamepad, touch) keeps working unchanged — no release is needed.
+        this.charging = true;
+        this.chargeTimer = 0;
+        this.chargeHalfSignalled = false;
       } else this.emit("noEnergy");
+    }
+    // ---- charged shot: hold to charge, bolt fires automatically at full
+    if (this.charging) {
+      if (!input.held("shot")) {
+        this.charging = false;
+        this.chargeTimer = 0;
+      } else {
+        this.chargeTimer += dt;
+        if (!this.chargeHalfSignalled && this.chargeTimer >= PLAYER.chargeTime / 2) {
+          this.chargeHalfSignalled = true;
+          this.emit("chargeHalf");
+        }
+        if (this.chargeTimer >= PLAYER.chargeTime) {
+          this.charging = false;
+          this.chargeTimer = 0;
+          if (this.energy >= PLAYER.chargedShotCost) {
+            this.energy -= PLAYER.chargedShotCost;
+            this.shotCooldown = PLAYER.shotCooldown;
+            this.emit("chargedShot", this.shotEvent(input));
+          } else this.emit("noEnergy");
+        }
+      }
     }
 
     // ---- grappling hook
@@ -563,6 +666,9 @@ export class Player {
     // Evolution Pass 2: flips preserve most of vy (PHYS.flipMomentum,
     // tuned from the old 0.35) — a fast fall flipped becomes a fast rise.
     this.vy *= PHYS.flipMomentum;
+    // Evolution Pass 3 (§3.3): the flip leaves an afterglow trail — the
+    // renderer draws the sampled trail, so flip moments read at a glance.
+    this.afterglow = 0.3;
     if (this.sliding) this.endSlide(world, true);
     if (this.has("doubleJump")) this.jumpsLeft = 1;
     this.emit("gravity", { g: this.g, from: oldG });
@@ -645,7 +751,7 @@ export class Player {
     this.wasGrounded = wasGrounded;
 
     // Motion trail samples
-    if (this.dashTimer > 0 || Math.abs(this.vx) > PHYS.sprintSpeed * 0.95 || this.grapple) {
+    if (this.dashTimer > 0 || Math.abs(this.vx) > PHYS.sprintSpeed * 0.95 || this.grapple || this.afterglow > 0) {
       this.trail.push({ x: this.x, y: this.y, a: 1, anim: this.anim, f: this.facing, g });
       if (this.trail.length > 6) this.trail.shift();
     } else if (this.trail.length) this.trail.shift();

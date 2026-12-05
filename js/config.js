@@ -35,6 +35,7 @@ export const PHYS = {
   wallRunTime: 0.28,
   dashSpeed: 340,
   dashTime: 0.16,
+  pogoVel: 300, // Evolution Pass 3: down-stab bounce off an enemy (relative to g)
   dashCooldown: 0.65,
   slideTime: 0.5,
   slideFriction: 260,
@@ -70,6 +71,18 @@ export const PLAYER = {
   meleeCooldown: 0.28,
   meleeTime: 0.16,
   shotCooldown: 0.32,
+  // Evolution Pass 3 — combat depth (§2.2/§2.3): a melee chain of three
+  // landed hits inside comboWindow ends in a 2-damage finisher; holding
+  // shot for chargeTime fires a piercing 3-damage bolt (chargedShotCost)
+  // instead of just the tap shot. Both are tuned against the combat bot:
+  // the window is generous vs the 0.28 s melee cooldown, and the charge
+  // fires automatically at full so the bots' tap-to-fire input (which
+  // never reports a release) keeps working unchanged.
+  comboWindow: 0.6,
+  comboFinisherDmg: 2,
+  chargeTime: 0.5,
+  chargedShotCost: 40,
+  chargedShotDmg: 3,
 };
 
 /** Abilities in unlock order. Story progression grants them; Endless grants all. */

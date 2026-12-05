@@ -161,7 +161,7 @@ export const LEVEL_1_1 = {
     "ECHO: The roof breaks right here. Hold SHIFT to sprint, then press SPACE at the very edge — a sprint jump clears wide gaps like this one.",
     "ECHO: Walls are your friends. Jump into a wall, then press SPACE again to kick off it. Hold toward a wall to slide down slowly.",
     "ECHO: Vent ahead. Sprint, then press S to slide underneath.",
-    "ECHO: Security drones. Press J to strike. Your strike also smashes weak crates.",
+    "ECHO: Security drones. Press J to strike — aim with ↑, or ↓ in mid-air to stab down and bounce off them. Three strikes in a row without taking a hit lands a heavy finisher. Your strike also smashes weak crates.",
     "ECHO: That capsule holds a booster module for the gravity device. Grab it — you'll be able to jump again in mid-air.",
   ],
   intro: [

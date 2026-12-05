@@ -58,6 +58,7 @@ export class GameScene {
     this.flash = null;
     this.timeScale = 1;
     this.slowTimer = 0;
+    this.energyRefund = null; // {amount, time} — kill-refund float shown by the HUD (Evolution Pass 3, §2.4)
     this.externalForce = null;
     this.terminal = null;
     this.stats = { time: 0, deaths: 0, crystals: 0, crystalsTotal: 0, chips: [], kills: 0, damageTaken: 0 };
@@ -284,8 +285,10 @@ export class GameScene {
   onEnemyKilled(e) {
     this.stats.kills++;
     if (this.endless) this.endless.score += e.score * this.endless.multiplier;
-    // enemies drop a little energy
+    // enemies drop a little energy — surfaced in the HUD so the loop is
+    // learnable: the kill pays for the next shot (Evolution Pass 3, §2.4).
     this.player.energy = Math.min(this.player.maxEnergy, this.player.energy + 10);
+    this.energyRefund = { amount: 10, time: 0.9 };
   }
   onBossDefeated(boss) {
     this.message("bossDefeated", { name: boss.name });
@@ -307,6 +310,10 @@ export class GameScene {
     if (this.slowTimer > 0) {
       this.slowTimer -= dt;
       if (this.slowTimer <= 0) this.timeScale = 1;
+    }
+    if (this.energyRefund) {
+      this.energyRefund.time -= dt;
+      if (this.energyRefund.time <= 0) this.energyRefund = null;
     }
     const sdt = dt * this.timeScale;
     this.particles.update(sdt);
@@ -426,6 +433,10 @@ export class GameScene {
         case "gravity":
           this.sfx("gravity");
           this.particles.burst(p.cx, p.cy, 14, { colors: ["#a07cff", "#5ff"], speed: 100, life: 0.35 });
+          // Evolution Pass 3 (§3.3): a brief time-dip as the world inverts
+          // sells the flip; the player's afterglow trail is sampled in
+          // Player.finishStep for the same window.
+          this.slowMotion(0.85, 0.08);
           break;
         case "flipReady":
           // Evolution Pass 2 cue: the spent air-flip is back — a soft blip
@@ -439,9 +450,50 @@ export class GameScene {
         case "melee":
           this.sfx("melee");
           break;
-        case "shot":
-          this.projectiles.spawn({ x: ev.x - 4, y: ev.y - 3, vx: ev.dir * 340, vy: 0, w: 9, h: 6, owner: "player", kind: "energy", dmg: 1, life: 0.9 });
+        case "shot": {
+          // Aimed bolts (Evolution Pass 3, §2.1): the event carries the aim
+          // unit vector; vertical bolts swap dimensions so the sprite reads.
+          const horiz = ev.dy === 0;
+          this.projectiles.spawn({
+            x: horiz ? ev.x - 4 : ev.x - 3,
+            y: horiz ? ev.y - 3 : ev.y - 4,
+            vx: ev.dx * 340,
+            vy: ev.dy * 340,
+            w: horiz ? 9 : 6,
+            h: horiz ? 6 : 9,
+            owner: "player",
+            kind: "energy",
+            dmg: 1,
+            life: 0.9,
+          });
           this.sfx("shot");
+          break;
+        }
+        case "chargedShot": {
+          // Piercing 3-damage bolt (Evolution Pass 3, §2.3): passes through
+          // enemies it damages (hits tracked per projectile, see combat()),
+          // dies on tiles and bosses like a normal bolt.
+          const horiz = ev.dy === 0;
+          this.projectiles.spawn({
+            x: horiz ? ev.x - 6 : ev.x - 4,
+            y: horiz ? ev.y - 4 : ev.y - 6,
+            vx: ev.dx * 420,
+            vy: ev.dy * 420,
+            w: horiz ? 13 : 8,
+            h: horiz ? 8 : 13,
+            owner: "player",
+            kind: "energy",
+            dmg: PLAYER.chargedShotDmg,
+            life: 1.2,
+            pierce: true,
+            hits: new Set(),
+          });
+          this.sfx("chargedShot");
+          this.particles.burst(ev.x, ev.y, 10, { colors: ["#ff4fd8", "#5ff", "#fff"], speed: 160, life: 0.3 });
+          break;
+        }
+        case "chargeHalf":
+          this.sfx("tick");
           break;
         case "noEnergy":
           this.sfx("deny");
@@ -531,7 +583,16 @@ export class GameScene {
       if (e.dead) continue;
       if (melee && !p.meleeHits.has(e) && overlaps(melee, e)) {
         p.meleeHits.add(e);
-        if (e.hurt(1, p.cx, this)) this.hitStop(e.dead);
+        const dmg = p.meleeDamage();
+        if (e.hurt(dmg, p.cx, this)) {
+          // A landed hit advances the combo chain; the 3rd hit is the
+          // finisher (2 dmg, bigger hitstop — see Player.noteMeleeHit).
+          // A shielded enemy (hurt returns false) doesn't advance it.
+          if (p.noteMeleeHit()) {
+            this.hitStop(true);
+            this.sfx("comboFinisher");
+          } else this.hitStop(e.dead);
+        }
       }
       if (p.dashing && !p.dashHits.has(e) && overlaps(p, e)) {
         p.dashHits.add(e);
@@ -555,7 +616,12 @@ export class GameScene {
       for (const body of b.bodies()) {
         if (melee && !p.meleeHits.has(body.node || body.weak + "b") && overlaps(melee, body)) {
           p.meleeHits.add(body.node || body.weak + "b");
-          this.hitBossPart(b, body, 1);
+          if (this.hitBossPart(b, body, p.meleeDamage())) {
+            if (p.noteMeleeHit()) {
+              this.hitStop(true);
+              this.sfx("comboFinisher");
+            }
+          }
         }
         if (p.dashing && !p.dashHits.has(body.node || body.weak + "b") && overlaps(p, body)) {
           p.dashHits.add(body.node || body.weak + "b");
@@ -583,7 +649,20 @@ export class GameScene {
       } else {
         for (const e of this.enemies) {
           if (!e.dead && overlaps(pr, e)) {
-            if (e.hurt(pr.dmg, pr.x, this, 0.6) && e.dead) this.hitStop(true);
+            // A piercing bolt passes through enemies it damages (tracked
+            // per projectile so one enemy is never hit twice by the same
+            // bolt); a shielded enemy stops it, like a wall.
+            if (pr.pierce && pr.hits?.has(e)) continue;
+            const landed = e.hurt(pr.dmg, pr.x, this, 0.6);
+            if (landed && e.dead) this.hitStop(true);
+            if (!landed) {
+              pr.active = false;
+              break;
+            }
+            if (pr.pierce) {
+              pr.hits?.add(e);
+              continue;
+            }
             pr.active = false;
             break;
           }
@@ -592,7 +671,7 @@ export class GameScene {
         for (const q of this.projectiles.items) {
           if (q.active && q.owner === "enemy" && q.hp > 0 && overlaps(pr, q)) {
             q.active = false;
-            pr.active = false;
+            if (!pr.pierce) pr.active = false;
             this.sfx("deflect");
             this.particles.burst(q.x, q.y, 8, { colors: ["#5ff", "#ff4fd8"], speed: 120, life: 0.25 });
             break;

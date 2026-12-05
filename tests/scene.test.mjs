@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { GameScene, maxHpForLevel } from "../js/game/scene.js";
+import { ALL_ABILITIES } from "../js/config.js";
 import { T } from "../js/engine/tilemap.js";
 import { TILE } from "../js/config.js";
 import { makeInput } from "./helpers.mjs";
@@ -377,4 +378,83 @@ test("endless collapse wall honours the opening grace period", () => {
   // Once the grace period ends the wall advances (mid-run pressure unchanged).
   run(s, input, 2);
   assert.ok(wall.x > x0);
+});
+
+// ---- combat depth (Evolution Pass 3) ----
+
+test("up-aimed shot hits a drone hovering above the player (Evolution 3)", () => {
+  const s = new GameScene({ levelId: "1-1", abilities: ALL_ABILITIES });
+  const input = makeInput();
+  run(s, input, 0.5); // settle on the floor
+  const drone = s.enemies[0];
+  assert.equal(drone.constructor.name, "Drone");
+  // Hoist the drone into the open air above the spawn (columns 1-2 are
+  // clear from the ceiling to the row-14 floor) and freeze it mid-hover.
+  drone.x = 18;
+  drone.y = 140;
+  drone.setState("windup"); // holds still for 0.45 s
+  input.hold("up");
+  input.tap("shot");
+  run(s, input, 0.3);
+  assert.equal(drone.hp, 1, "the vertical bolt damaged the drone above");
+  const bolt = s.projectiles.items.find((pr) => pr.owner === "player");
+  assert.ok(bolt && bolt.vy === -340 && bolt.vx === 0, "the bolt flew straight up");
+});
+
+test("charged bolt pierces two lined-up drones (Evolution 3)", () => {
+  const s = new GameScene({ levelId: "1-1", abilities: ALL_ABILITIES });
+  const input = makeInput();
+  run(s, input, 0.5); // settle on the floor
+  const [a, b] = s.enemies;
+  const cy = s.player.cy;
+  // Line both drones up at the player's chest height, in open air.
+  for (const [d, dx] of [[a, 40], [b, 80]]) {
+    d.x = s.player.x + dx;
+    d.y = cy - 5;
+    d.setState("windup");
+  }
+  input.hold("shot"); // tap shot fires at once; the hold charges the bolt
+  input.tap("shot");
+  // Re-freeze the drones before their wind-up ends so they stay in line.
+  run(s, input, 1.2, (i) => {
+    if (i === 48) for (const d of [a, b]) d.setState("windup");
+  });
+  assert.ok(a.dead, "first drone died to the charged bolt");
+  assert.ok(b.dead, "second drone died to the same bolt — it pierced");
+  assert.ok(s.projectiles.items.some((pr) => pr.owner === "player" && pr.pierce), "a piercing bolt was spawned");
+});
+
+test("melee combo finisher kills a soldier in three hits and refunds energy (Evolution 3)", () => {
+  const s = new GameScene({ levelId: "2-1", abilities: ALL_ABILITIES });
+  const input = makeInput();
+  run(s, input, 0.5); // settle on the floor
+  const soldier = s.enemies[2];
+  assert.equal(soldier.constructor.name, "Soldier");
+  assert.equal(soldier.hp, 3);
+  // Pin the soldier in melee reach and keep it from aiming (resetting its
+  // state timer every step), so the test measures the combo, not its AI.
+  const pin = () => {
+    soldier.x = s.player.x + 12;
+    soldier.y = s.player.y - 2;
+    soldier.state = "patrol";
+    soldier.stateTime = 0;
+  };
+  run(s, input, 1.0, (i) => {
+    pin();
+    if (i === 0 || i === 42 || i === 84) input.tap("melee"); // 0.35 s apart
+  });
+  assert.ok(soldier.dead, "three chained hits killed the 3-HP soldier — the third dealt 2");
+  assert.equal(s.stats.kills, 1);
+  assert.equal(s.player.meleeCombo, 0, "chain resets after the finisher");
+  assert.ok(s.energyRefund && s.energyRefund.amount === 10, "kill refund surfaced for the HUD");
+});
+
+test("gravity flip dips time and arms the afterglow trail (Evolution 3)", () => {
+  const s = new GameScene({ levelId: "2-1", abilities: ALL_ABILITIES });
+  const input = makeInput();
+  run(s, input, 0.5);
+  input.tap("gravity");
+  s.update(DT, input);
+  assert.ok(s.timeScale < 1, "flip dips time briefly");
+  assert.ok(s.player.afterglow > 0, "afterglow trail armed");
 });

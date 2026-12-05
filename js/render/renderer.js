@@ -1,4 +1,4 @@
-import { TILE, VIEW_W, VIEW_H, PHYS } from "../config.js";
+import { TILE, VIEW_W, VIEW_H, PHYS, PLAYER } from "../config.js";
 import { T } from "../engine/tilemap.js";
 import { buildSprites, FPS } from "./sprites.js";
 import { buildBackground, buildTiles, THEMES } from "./theme.js";
@@ -548,18 +548,30 @@ export class Renderer {
     if (p.iframes > 0 && !p.dead && Math.floor(time * 16) % 2) return;
     const img = this.playerFrame(p.anim, p.animTime);
     this.drawPlayerImg(g, img, p.x, p.y, p.w, p.h, p.facing, p.g, p.anim, p.animTime, p, p.squash ?? 1);
-    // melee slash arc
+    // melee slash arc (aimed: the arc follows the swing direction; the
+    // combo finisher draws a wider magenta arc — Evolution Pass 3)
     if (p.meleeTimer > 0) {
       const k = 1 - p.meleeTimer / 0.16;
-      const cx = p.cx + p.facing * 8;
-      const cy = p.cy;
-      g.strokeStyle = k < 0.5 ? "#ffffff" : "#55ffff";
-      g.lineWidth = 2;
+      const fin = p.meleeFinisher;
+      const r = fin ? 18 : 13;
+      const prog = Math.min(1, k * 1.5);
+      g.strokeStyle = fin ? "#ff4fd8" : k < 0.5 ? "#ffffff" : "#55ffff";
+      g.lineWidth = fin ? 3 : 2;
       g.beginPath();
-      const a0 = -1.3 * p.g;
-      const a1 = a0 + 2.6 * p.g * Math.min(1, k * 1.5);
-      if (p.facing > 0) g.arc(cx, cy, 13, Math.min(a0, a1), Math.max(a0, a1));
-      else g.arc(cx, cy, 13, Math.PI - Math.max(a0, a1), Math.PI - Math.min(a0, a1));
+      if (p.meleeAim === "up" || p.meleeAim === "down") {
+        const ay = p.meleeAim === "up" ? -p.g : p.g;
+        const cx = p.cx;
+        const cy = p.cy + ay * 8;
+        const mid = Math.atan2(ay, 0);
+        g.arc(cx, cy, r, mid - 1.3 * prog, mid + 1.3 * prog);
+      } else {
+        const cx = p.cx + p.facing * 8;
+        const cy = p.cy;
+        const a0 = -1.3 * p.g;
+        const a1 = a0 + 2.6 * p.g * prog;
+        if (p.facing > 0) g.arc(cx, cy, r, Math.min(a0, a1), Math.max(a0, a1));
+        else g.arc(cx, cy, r, Math.PI - Math.max(a0, a1), Math.PI - Math.min(a0, a1));
+      }
       g.stroke();
       g.lineWidth = 1;
     }
@@ -597,13 +609,17 @@ export class Renderer {
       const x = Math.round(pr.x);
       const y = Math.round(pr.y);
       switch (pr.kind) {
-        case "energy":
+        case "energy": {
+          // Charged bolts (piercing) read magenta; aimed bolts run vertical.
+          const col = pr.pierce ? "#ff4fd8" : "#55ffff";
           g.globalAlpha = 0.35;
-          prect(g, x - 6 * Math.sign(pr.vx), y + 1, 10, 4, "#55ffff");
+          if (pr.vx === 0 && pr.vy !== 0) prect(g, x + 1, y - 6 * Math.sign(pr.vy), 4, 10, col);
+          else prect(g, x - 6 * Math.sign(pr.vx), y + 1, 10, 4, col);
           g.globalAlpha = 1;
-          prect(g, x, y, pr.w, pr.h, "#55ffff");
+          prect(g, x, y, pr.w, pr.h, col);
           prect(g, x + 2, y + 1, pr.w - 4, pr.h - 2, "#ffffff");
           break;
+        }
         case "orb":
           prect(g, x, y, pr.w, pr.h, "#a07cff");
           prect(g, x + 1, y + 1, pr.w - 2, pr.h - 2, Math.floor(time * 10) % 2 ? "#ffffff" : "#c9a7ff");
@@ -946,6 +962,20 @@ export class Renderer {
     const ew = Math.round((60 * p.energy) / p.maxEnergy);
     prect(g, 9, 18, ew, 3, p.energy >= 20 ? "#55ffff" : "#2a6f8f");
     for (let i = 1; i < 5; i++) prect(g, 9 + i * 12, 18, 1, 3, "#07040f");
+    // Charged-shot meter (Evolution Pass 3, §2.3): fills while the shot
+    // button is held; the bolt fires automatically at full.
+    if (p.charging && p.chargeTimer > 0) {
+      const cw = Math.round((60 * p.chargeTimer) / PLAYER.chargeTime);
+      prect(g, 9, 23, 60, 2, "#14243a");
+      prect(g, 9, 23, cw, 2, p.chargeTimer >= PLAYER.chargeTime * 0.9 ? "#ff4fd8" : "#55ffff");
+    }
+    // Kill energy refund (Evolution Pass 3, §2.4): "+10" floats by the bar
+    // so the player learns kills pay for the next shot.
+    if (scene.energyRefund) {
+      g.globalAlpha = Math.min(1, scene.energyRefund.time / 0.9);
+      drawText(g, `+${scene.energyRefund.amount}`, 76, 8, { color: "#55ffff" });
+      g.globalAlpha = 1;
+    }
     // dash cooldown + gravity indicator
     let ix = 74;
     if (p.has("dash")) {

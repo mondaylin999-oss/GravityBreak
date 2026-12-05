@@ -28,6 +28,7 @@ export class ProjectilePool {
       kind: "bolt",
       gravity: 0,
       pierce: false,
+      hits: null, // piercing bolts track the enemies they already hit (Set)
       ignoreTiles: false,
       homing: 0,
       hp: 0,
