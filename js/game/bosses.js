@@ -1,4 +1,4 @@
-import { TILE } from "../config.js";
+import { TILE, CINE } from "../config.js";
 import { clamp, sign } from "../engine/math.js";
 
 /*
@@ -62,8 +62,16 @@ class Boss {
       this.phase = newPhase;
       this.invuln = 1.2;
       scene.sfx("bossPhase");
+      scene.sfx("bossRoar");
       scene.shake(6, 0.6);
       scene.flashScreen("#ffffff", 0.25);
+      // Evolution Pass 4 (§6.1): the phase change gets a cinematic beat —
+      // a brief slow-mo dip plus a letterbox banner (scene.bossCine, drawn
+      // by the renderer). Purely presentational: it reuses the timeScale
+      // service hitstop already dips on every weak-point hit, and there is
+      // no input lock and no AI pause, so fight timing is unchanged.
+      scene.slowMotion(CINE.phaseSlowScale, CINE.phaseSlowTime);
+      scene.bossPhaseCine(this);
       this.onPhase(scene);
     }
     return true;

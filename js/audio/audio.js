@@ -56,6 +56,7 @@ const SFX = {
   mechJump: { type: "sawtooth", f0: 120, f1: 300, dur: 0.3, vol: 0.12 },
   bossHit: { type: "square", f0: 300, f1: 120, dur: 0.1, vol: 0.22, noise: 0.3 },
   bossPhase: { type: "sawtooth", f0: 120, f1: 60, dur: 0.7, vol: 0.25, f2: 90 },
+  bossRoar: { type: "sawtooth", f0: 95, f1: 42, dur: 0.8, vol: 0.3, noise: 0.6, f2: 58 },
   bossDeath: { type: "sawtooth", f0: 400, f1: 30, dur: 2.0, vol: 0.3, noise: 0.5 },
   teleport: { type: "sine", f0: 1500, f1: 300, dur: 0.25, vol: 0.14 },
   orb: { type: "sine", f0: 600, f1: 300, dur: 0.15, vol: 0.14 },

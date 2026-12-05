@@ -85,6 +85,25 @@ export const PLAYER = {
   chargedShotDmg: 3,
 };
 
+// Evolution Pass 4 — boss presentation & impact feedback (§6.1/§6.2/
+// §8.2/§8.3). All purely presentational: the phase-change beat reuses the
+// same timeScale service hitstop already uses (no input lock, no AI
+// pause, no balance constant touched), and the camera impulse is a
+// render-only offset that never enters the simulation.
+export const CINE = {
+  phaseSlowScale: 0.3, // timeScale during a boss phase-change beat
+  phaseSlowTime: 0.6, // seconds the slow-mo lasts (real time)
+  phaseShowTime: 1.5, // seconds the letterbox + phase banner stays up (real time)
+  letterboxH: 26, // px height of each letterbox bar at full extension
+};
+
+export const CAMERA = {
+  landKickImpact: 260, // landing impact (px/s) where the camera impulse starts
+  landKickFull: 540, // impact at which the impulse maxes out (the fast-fall cap)
+  landKickMax: 3, // px of camera nudge toward the floor at the hardest landing
+  landKickDecay: 9, // exponential decay rate (1/s) of the impulse
+};
+
 /** Abilities in unlock order. Story progression grants them; Endless grants all. */
 export const ABILITIES = ["move", "jump", "sprint", "wall", "slide", "melee", "doubleJump", "dash", "gravity", "shot", "grapple"];
 export const ALL_ABILITIES = Object.freeze([...ABILITIES]);

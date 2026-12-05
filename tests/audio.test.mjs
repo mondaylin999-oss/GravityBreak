@@ -4,7 +4,7 @@ import { SFX_NAMES, TRACK_NAMES, VOICE_NAMES, AudioSystem } from "../js/audio/au
 import { LEVELS } from "../js/levels/levelManager.js";
 
 test("every sound the game requests has a recipe", () => {
-  const needed = ["uiHover", "uiClick", "uiMove", "uiSelect", "uiBack", "step", "stepMetal", "wallSlide", "rotor", "levelStart", "bossIntro", "worldIntro", "jump", "doubleJump", "land", "dash", "slide", "gravity", "melee", "shot", "hurt", "death"];
+  const needed = ["uiHover", "uiClick", "uiMove", "uiSelect", "uiBack", "step", "stepMetal", "wallSlide", "rotor", "levelStart", "bossIntro", "worldIntro", "jump", "doubleJump", "land", "dash", "slide", "gravity", "melee", "shot", "chargedShot", "comboFinisher", "hurt", "death", "bossPhase", "bossRoar"];
   for (const n of needed) assert.ok(SFX_NAMES.includes(n), n);
   for (const t of ["menu", "city", "lab", "collapse", "inferno", "core", "boss", "endless", "victory"]) assert.ok(TRACK_NAMES.includes(t), t);
 });

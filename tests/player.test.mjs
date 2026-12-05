@@ -879,3 +879,20 @@ test("gravity flip leaves an afterglow trail (Evolution 3)", () => {
   step(p, input, w, 0.5);
   assert.equal(p.afterglow, 0, "afterglow expires");
 });
+
+// ---- boss presentation & impact feedback (Evolution Pass 4) ----
+
+test("meleeDir follows the swing aim, gravity-relative (Evolution 4)", () => {
+  const w = worldFrom(FLOOR_ROOM);
+  const p = spawn(w);
+  p.meleeAim = "side";
+  p.facing = -1;
+  assert.deepEqual(p.meleeDir(), { x: -1, y: 0 });
+  p.meleeAim = "up"; // g = +1: away from the floor is screen-up
+  assert.deepEqual(p.meleeDir(), { x: 0, y: -1 });
+  p.meleeAim = "down";
+  assert.deepEqual(p.meleeDir(), { x: 0, y: 1 });
+  p.g = -1; // flipped: the up-aim points screen-down
+  p.meleeAim = "up";
+  assert.deepEqual(p.meleeDir(), { x: 0, y: 1 });
+});

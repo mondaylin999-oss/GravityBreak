@@ -1,4 +1,4 @@
-import { TILE, VIEW_W, VIEW_H, PHYS, PLAYER } from "../config.js";
+import { TILE, VIEW_W, VIEW_H, PHYS, PLAYER, CINE } from "../config.js";
 import { T } from "../engine/tilemap.js";
 import { buildSprites, FPS } from "./sprites.js";
 import { buildBackground, buildTiles, THEMES } from "./theme.js";
@@ -14,6 +14,23 @@ import { MechBoss, WardenBoss, CoreBoss } from "../game/bosses.js";
  */
 
 const ABILITY_LABEL = { doubleJump: "DBL JUMP", dash: "DASH", gravity: "GRAVITY", shot: "SHOT", grapple: "GRAPPLE" };
+
+/**
+ * Phase thresholds of the boss HP bar (Evolution Pass 4, §6.2): pips sit at
+ * 2/3 and 1/3 of max HP — the exact ratios Boss.hurt() uses to advance
+ * phases. `next` marks the one threshold the boss will cross first and
+ * `close` flags it once the boss is within 12% of it, so the bar can warn
+ * that a phase change is coming instead of springing it on the player.
+ */
+export function bossPhasePips(hp, maxHp) {
+  const ratio = maxHp > 0 ? hp / maxHp : 0;
+  return [2 / 3, 1 / 3].map((t) => ({
+    ratio: t,
+    passed: ratio <= t,
+    next: ratio > t && (t === 2 / 3 || ratio <= 2 / 3),
+    close: ratio - t <= 0.12,
+  }));
+}
 
 export class Renderer {
   constructor(canvas) {
@@ -93,7 +110,9 @@ export class Renderer {
     const g = this.g;
     const { bg, tiles } = this.theme(scene.theme);
     const sh = scene.shakeOffset;
-    const cam = { x: Math.round(scene.camera.x + sh.x), y: Math.round(scene.camera.y + sh.y) };
+    // camImpulse is the render-only landing nudge (Evolution Pass 4, §8.2):
+    // it offsets the drawn frame but never scene.camera itself.
+    const cam = { x: Math.round(scene.camera.x + sh.x), y: Math.round(scene.camera.y + sh.y + (scene.camImpulse || 0)) };
     this.cam = cam;
     const time = scene.time;
 
@@ -934,6 +953,28 @@ export class Renderer {
       g.fillRect(0, 0, VIEW_W, VIEW_H);
       g.globalAlpha = 1;
     }
+    // Boss phase-change letterbox (Evolution Pass 4, §6.1): bars ease in,
+    // hold, and ease out over scene.bossCine's lifetime while the boss
+    // name and new phase flash at centre screen. Pure overlay — the sim
+    // never pauses for it. Under reduced-flash the bars and text render
+    // at damped alpha instead of full strength, like the flash sites
+    // above.
+    if (scene.bossCine) {
+      const c = scene.bossCine;
+      const t = c.time / c.max;
+      const k = Math.min(1, t / 0.18, (1 - t) / 0.25);
+      if (k > 0) {
+        const barH = Math.round(CINE.letterboxH * k);
+        g.globalAlpha = this.reducedFx ? 0.5 : 0.92;
+        g.fillStyle = "#07040f";
+        g.fillRect(0, 0, VIEW_W, barH);
+        g.fillRect(0, VIEW_H - barH, VIEW_W, barH);
+        g.globalAlpha = (this.reducedFx ? 0.55 : 1) * Math.min(1, k * 1.6);
+        drawText(g, c.name, VIEW_W / 2, VIEW_H / 2 - 16, { align: "center", color: "#ff4fd8" });
+        drawText(g, `PHASE ${c.phase}`, VIEW_W / 2, VIEW_H / 2 - 4, { align: "center", color: "#f4f1ff", scale: 2 });
+        g.globalAlpha = 1;
+      }
+    }
     // scanlines
     if (this.quality === "high") {
       g.fillStyle = "rgba(0,0,0,0.08)";
@@ -1033,7 +1074,17 @@ export class Renderer {
       const hw = Math.round((w * b.hp) / b.maxHp);
       prect(g, x, y, hw, 5, b.vulnerable ? "#ffffff" : "#ff3355");
       prect(g, x, y, hw, 1, "#ff8aa0");
-      for (const t of [1 / 3, 2 / 3]) prect(g, x + Math.round(w * t), y - 1, 1, 7, "#07040f");
+      // Phase pips (Evolution Pass 4, §6.2): bright ticks at the 2/3 and
+      // 1/3 thresholds, standing proud of the bar so the breaks read at a
+      // glance. A spent threshold dims; the next one pulses yellow once
+      // the boss is close to it (steady under reduced-flash, like the
+      // other strobing sites in drawScreenFx).
+      for (const pip of bossPhasePips(b.hp, b.maxHp)) {
+        const px = x + Math.round(w * pip.ratio);
+        const warn = pip.next && pip.close && (this.reducedFx || Math.floor(time * 4) % 2 === 0);
+        prect(g, px - 1, y - 2, 3, 9, "#07040f");
+        prect(g, px, y - 1, 1, 7, pip.passed ? "#5a2b45" : warn ? "#ffcc33" : "#f4f1ff");
+      }
       for (let i = 0; i < 3; i++) prect(g, x + w + 5 + i * 5, y, 3, 5, i < b.phase ? "#ff4fd8" : "#3a2440");
       if (b instanceof CoreBoss && b.nodesAlive > 0 && b.state !== "exposed") drawText(g, `NODES ${b.nodesAlive}`, VIEW_W / 2, y + 9, { align: "center", color: "#55ffff" });
     }

@@ -66,7 +66,7 @@ class FakeCanvas {
 }
 
 globalThis.OffscreenCanvas = FakeCanvas;
-const { Renderer } = await import("../js/render/renderer.js");
+const { Renderer, bossPhasePips } = await import("../js/render/renderer.js");
 
 function fakeScene(hp, maxHp) {
   return {
@@ -178,6 +178,25 @@ test("applyDistortion draws strips from the offscreen buffer, never from the can
   r.applyDistortion(r.g, { x: 0, y: 0 });
   assert.equal(r.distortBuf, buf, "buffer identity is preserved across frames");
   assert.ok(r.g.draws.every((d) => d.img === buf));
+});
+
+test("boss phase pips track the 2/3 and 1/3 thresholds (Evolution 4)", () => {
+  let pips = bossPhasePips(30, 30);
+  assert.deepEqual(pips.map((p) => p.passed), [false, false]);
+  assert.equal(pips[0].next, true, "the 2/3 break is crossed first");
+  assert.equal(pips[0].close, false);
+  pips = bossPhasePips(21, 30); // 0.70: within 12% of the 2/3 break
+  assert.equal(pips[0].next, true);
+  assert.equal(pips[0].close, true);
+  pips = bossPhasePips(15, 30); // 0.50: first break spent, second is next
+  assert.deepEqual(pips.map((p) => p.passed), [true, false]);
+  assert.equal(pips[1].next, true);
+  assert.equal(pips[1].close, false);
+  pips = bossPhasePips(12, 30); // 0.40: closing on the final break
+  assert.equal(pips[1].close, true);
+  pips = bossPhasePips(5, 30); // both breaks spent
+  assert.deepEqual(pips.map((p) => p.passed), [true, true]);
+  assert.ok(pips.every((p) => !p.next));
 });
 
 test("renderer tick ages and prunes toasts in place (Fix Pass 4 hot-loop change)", () => {

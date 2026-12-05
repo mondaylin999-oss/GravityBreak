@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { GameScene, maxHpForLevel } from "../js/game/scene.js";
-import { ALL_ABILITIES } from "../js/config.js";
+import { ALL_ABILITIES, CINE } from "../js/config.js";
+import { createEnemy } from "../js/game/enemies.js";
 import { T } from "../js/engine/tilemap.js";
 import { TILE } from "../js/config.js";
 import { makeInput } from "./helpers.mjs";
@@ -211,6 +212,66 @@ for (const [id, Cls] of [["1-3", MechBoss], ["2-3", WardenBoss], ["5-3", CoreBos
     assert.ok(!s.exitLocked);
   });
 }
+
+test("boss phase change plays the cinematic beat: slow-mo, roar, letterbox state (Evolution 4)", () => {
+  const s = new GameScene({ levelId: "1-3" });
+  const input = makeInput();
+  run(s, input, 1.6); // boss intro
+  const b = s.boss;
+  b.state = "vent";
+  b.invuln = 0;
+  s.sfxQueue.length = 0;
+  b.hurt(Math.ceil(b.maxHp / 3) + 1, s); // cross the 2/3 threshold -> phase 2
+  assert.equal(b.phase, 2);
+  assert.ok(s.sfxQueue.includes("bossRoar"), "roar sfx queued");
+  assert.equal(s.timeScale, CINE.phaseSlowScale, "slow-mo dip engaged");
+  assert.ok(s.bossCine, "letterbox state armed");
+  assert.equal(s.bossCine.name, b.name);
+  assert.equal(s.bossCine.phase, 2);
+  run(s, input, CINE.phaseShowTime + 0.2);
+  assert.equal(s.bossCine, null, "banner expires on its own");
+  assert.equal(s.timeScale, 1, "slow-mo restored");
+});
+
+test("hard landings kick the camera impulse; soft ones and muted effects do not (Evolution 4)", () => {
+  const s = new GameScene({ levelId: "1-1" });
+  const land = (scene, impact) => {
+    scene.player.events.push({ name: "land", impact });
+    scene.handlePlayerEvents();
+    scene.player.events.length = 0; // Player.update normally drains these
+  };
+  land(s, 200); // below the kick threshold
+  assert.equal(s.camImpulse, 0);
+  land(s, 500); // hard fall: (500-260)/(540-260)*3 ≈ 2.57 px toward the floor (g = +1)
+  assert.ok(s.camImpulse > 2 && s.camImpulse <= 3, `impulse ${s.camImpulse}`);
+  const input = makeInput();
+  run(s, input, 1);
+  assert.equal(s.camImpulse, 0, "impulse decayed away");
+  // Suppressed when the shake/effects setting is off (the reduced-motion default).
+  const s2 = new GameScene({ levelId: "1-1", settings: { screenShake: false } });
+  land(s2, 500);
+  assert.equal(s2.camImpulse, 0);
+});
+
+test("enemy hit sparks follow the hit direction when one is given (Evolution 4)", () => {
+  const bursts = [];
+  const stub = {
+    sfx() {},
+    shake() {},
+    particles: { burst: (x, y, n, opt) => bursts.push(opt) },
+    onEnemyKilled() {},
+  };
+  const e = createEnemy("drone", 100, 100);
+  e.hurt(1, 0, stub, 1, { x: 0, y: -1 }); // struck upward
+  assert.equal(bursts.length, 1);
+  assert.ok(Math.abs(bursts[0].angle - -Math.PI / 2) < 1e-9, "sparks spray along the hit");
+  assert.equal(bursts[0].spread, 1.1);
+  bursts.length = 0;
+  const e2 = createEnemy("drone", 100, 100);
+  e2.hurt(1, 0, stub); // no direction known -> the old radial burst
+  assert.equal(bursts.length, 1);
+  assert.equal(bursts[0].angle, undefined);
+});
 
 test("bosses are invulnerable outside their vulnerability windows", () => {
   const s = new GameScene({ levelId: "1-3" });

@@ -1,4 +1,4 @@
-import { TILE, VIEW_W, VIEW_H, PLAYER, ALL_ABILITIES } from "../config.js";
+import { TILE, VIEW_W, VIEW_H, PLAYER, ALL_ABILITIES, CINE, CAMERA } from "../config.js";
 import { Tilemap, T } from "../engine/tilemap.js";
 import { clamp, overlaps, sign } from "../engine/math.js";
 import { Player } from "../entities/player.js";
@@ -58,6 +58,8 @@ export class GameScene {
     this.flash = null;
     this.timeScale = 1;
     this.slowTimer = 0;
+    this.bossCine = null; // {name, phase, time, max} — boss phase-change letterbox beat (Evolution Pass 4, §6.1)
+    this.camImpulse = 0; // render-only landing camera nudge in px, signed along gravity (Evolution Pass 4, §8.2)
     this.energyRefund = null; // {amount, time} — kill-refund float shown by the HUD (Evolution Pass 3, §2.4)
     this.externalForce = null;
     this.terminal = null;
@@ -237,6 +239,10 @@ export class GameScene {
     this.timeScale = scale;
     this.slowTimer = time;
   }
+  /** Arms the boss phase-change banner (Evolution Pass 4, §6.1). The renderer draws the letterbox + name/phase flash from this state; it ages in real time in update() and never touches the simulation. */
+  bossPhaseCine(boss) {
+    this.bossCine = { name: boss.name, phase: boss.phase, time: 0, max: CINE.phaseShowTime };
+  }
   message(type, data = {}) {
     this.messages.push({ type, ...data });
   }
@@ -305,6 +311,10 @@ export class GameScene {
     if (this.flash) {
       this.flash.time -= dt;
       if (this.flash.time <= 0) this.flash = null;
+    }
+    if (this.bossCine) {
+      this.bossCine.time += dt;
+      if (this.bossCine.time >= this.bossCine.max) this.bossCine = null;
     }
     this.shakeTime = Math.max(0, this.shakeTime - dt);
     if (this.slowTimer > 0) {
@@ -421,6 +431,16 @@ export class GameScene {
             this.sfx("land");
             this.dust(p.cx, p.g > 0 ? p.y + p.h : p.y, ev.impact > 300 ? 10 : 5);
             if (ev.impact > 360) this.shake(2, 0.1);
+          }
+          // Landing camera impulse (Evolution Pass 4, §8.2): a small
+          // render-only nudge toward the floor, scaled by impact and
+          // decayed in updateCamera. It never enters camera.x/y, so bot
+          // near-camera checks and gameplay are untouched; like shake, it
+          // is suppressed when the shake/effects setting is off (which is
+          // also the reduced-motion default — see Game.effectiveShake).
+          if (ev.impact > CAMERA.landKickImpact && this.settings.screenShake !== false) {
+            const k = clamp((ev.impact - CAMERA.landKickImpact) / (CAMERA.landKickFull - CAMERA.landKickImpact), 0, 1);
+            this.camImpulse = k * CAMERA.landKickMax * p.g;
           }
           break;
         case "dash":
@@ -584,7 +604,7 @@ export class GameScene {
       if (melee && !p.meleeHits.has(e) && overlaps(melee, e)) {
         p.meleeHits.add(e);
         const dmg = p.meleeDamage();
-        if (e.hurt(dmg, p.cx, this)) {
+        if (e.hurt(dmg, p.cx, this, 1, p.meleeDir())) {
           // A landed hit advances the combo chain; the 3rd hit is the
           // finisher (2 dmg, bigger hitstop — see Player.noteMeleeHit).
           // A shielded enemy (hurt returns false) doesn't advance it.
@@ -596,7 +616,7 @@ export class GameScene {
       }
       if (p.dashing && !p.dashHits.has(e) && overlaps(p, e)) {
         p.dashHits.add(e);
-        if (e.hurt(2, p.cx, this, 1.4) && e.dead) this.hitStop(true);
+        if (e.hurt(2, p.cx, this, 1.4, { x: p.dashDir, y: 0 }) && e.dead) this.hitStop(true);
       } else if (!p.dead && !e.dead && overlaps(p, e) && e.contactDamage) {
         this.damagePlayer(e.contactDamage, e.cx);
       }
@@ -616,7 +636,7 @@ export class GameScene {
       for (const body of b.bodies()) {
         if (melee && !p.meleeHits.has(body.node || body.weak + "b") && overlaps(melee, body)) {
           p.meleeHits.add(body.node || body.weak + "b");
-          if (this.hitBossPart(b, body, p.meleeDamage())) {
+          if (this.hitBossPart(b, body, p.meleeDamage(), p.meleeDir())) {
             if (p.noteMeleeHit()) {
               this.hitStop(true);
               this.sfx("comboFinisher");
@@ -625,7 +645,7 @@ export class GameScene {
         }
         if (p.dashing && !p.dashHits.has(body.node || body.weak + "b") && overlaps(p, body)) {
           p.dashHits.add(body.node || body.weak + "b");
-          this.hitBossPart(b, body, 2);
+          this.hitBossPart(b, body, 2, { x: p.dashDir, y: 0 });
         }
       }
       for (const hz of b.hazards) if (!p.dead && overlaps(p, hz)) this.damagePlayer(hz.dmg, hz.x + hz.w / 2);
@@ -653,7 +673,7 @@ export class GameScene {
             // per projectile so one enemy is never hit twice by the same
             // bolt); a shielded enemy stops it, like a wall.
             if (pr.pierce && pr.hits?.has(e)) continue;
-            const landed = e.hurt(pr.dmg, pr.x, this, 0.6);
+            const landed = e.hurt(pr.dmg, pr.x, this, 0.6, { x: pr.vx, y: pr.vy });
             if (landed && e.dead) this.hitStop(true);
             if (!landed) {
               pr.active = false;
@@ -681,7 +701,7 @@ export class GameScene {
         if (b && this.bossActive && !b.dead) {
           for (const body of b.bodies()) {
             if (overlaps(pr, body)) {
-              this.hitBossPart(b, body, pr.dmg);
+              this.hitBossPart(b, body, pr.dmg, { x: pr.vx, y: pr.vy });
               pr.active = false;
               break;
             }
@@ -691,11 +711,16 @@ export class GameScene {
     }
   }
 
-  hitBossPart(b, body, dmg) {
+  hitBossPart(b, body, dmg, dir = null) {
     if (body.node) return b.hitNode(body.node, dmg, this);
     if (body.weak) {
       const ok = b.hurt(dmg, this);
-      if (ok) this.hitStop();
+      if (ok) {
+        this.hitStop();
+        // Directional hit sparks on the weak point too (Evolution Pass 4,
+        // §8.3): spray along the hit's travel direction when known.
+        if (dir) this.particles.burst(body.x + body.w / 2, body.y + body.h / 2, 10, { colors: ["#fff", "#ff4fd8", "#5ff"], speed: 150, life: 0.3, angle: Math.atan2(dir.y, dir.x), spread: 1.1 });
+      }
       return ok;
     }
     this.sfx("clang");
@@ -977,12 +1002,17 @@ export class GameScene {
     const t = this.cameraTarget();
     this.camera.x = t.x;
     this.camera.y = t.y;
+    this.camImpulse = 0;
   }
   updateCamera(dt) {
     const t = this.cameraTarget();
     const k = 1 - Math.exp(-dt * 7);
     this.camera.x += (t.x - this.camera.x) * k;
     this.camera.y += (t.y - this.camera.y) * (1 - Math.exp(-dt * 5));
+    if (this.camImpulse !== 0) {
+      this.camImpulse *= Math.exp(-dt * CAMERA.landKickDecay);
+      if (Math.abs(this.camImpulse) < 0.02) this.camImpulse = 0;
+    }
   }
   get shakeOffset() {
     if (this.shakeTime <= 0) return { x: 0, y: 0 };

@@ -45,13 +45,20 @@ class Enemy {
     this.state = s;
     this.stateTime = 0;
   }
-  /** Returns true if the hit landed. */
-  hurt(dmg, fromX, scene, knock = 1) {
+  /**
+   * Returns true if the hit landed. `dir` (optional) is the hit's travel
+   * direction — melee aim, dash heading, projectile velocity — and only
+   * steers the cosmetic spark burst (Evolution Pass 4, §8.3): sparks spray
+   * along the hit instead of radially. Callers that don't know a direction
+   * (the bots' combat replica) omit it and get the old radial burst.
+   */
+  hurt(dmg, fromX, scene, knock = 1, dir = null) {
+    const spark = dir ? { angle: Math.atan2(dir.y, dir.x), spread: 1.1 } : {};
     if (this.dead) return false;
     if (this.shielded) {
       this.flash = 0.06;
       scene.sfx("clang");
-      scene.particles.burst(this.cx, this.cy, 5, { colors: ["#9cf", "#fff"], speed: 90, life: 0.25 });
+      scene.particles.burst(this.cx, this.cy, 5, { colors: ["#9cf", "#fff"], speed: 90, life: 0.25, ...spark });
       return false;
     }
     this.hp -= dmg;
@@ -60,7 +67,7 @@ class Enemy {
     this.vx = sign(this.cx - fromX || 1) * 150 * knock;
     this.vy = -60 * knock;
     scene.sfx("hit");
-    scene.particles.burst(this.cx, this.cy, 8, { colors: ["#fff", "#ff4fd8", "#5ff"], speed: 140, life: 0.3 });
+    scene.particles.burst(this.cx, this.cy, 8, { colors: ["#fff", "#ff4fd8", "#5ff"], speed: 140, life: 0.3, ...spark });
     if (this.hp <= 0) this.kill(scene);
     return true;
   }

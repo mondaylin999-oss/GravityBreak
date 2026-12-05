@@ -188,6 +188,13 @@ export class Player {
     return { x: this.facing > 0 ? this.x + this.w : this.x, y: this.cy - 2, dx: this.facing, dy: 0, aim };
   }
 
+  /** Unit vector of the current swing's direction, gravity-relative like the aim itself. The scene uses it to spray hit sparks along the hit (Evolution Pass 4, §8.3). */
+  meleeDir() {
+    if (this.meleeAim === "up") return { x: 0, y: -this.g };
+    if (this.meleeAim === "down") return { x: 0, y: this.g };
+    return { x: this.facing, y: 0 };
+  }
+
   /** Damage the current melee swing deals: the 3rd chained hit is the finisher. Pure read — the scene calls noteMeleeHit() only once the hit actually lands (a shielded enemy doesn't advance the chain). */
   meleeDamage() {
     return this.meleeFinisher ? PLAYER.comboFinisherDmg : 1;
