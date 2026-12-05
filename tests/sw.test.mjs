@@ -85,7 +85,13 @@ test("service worker is versioned, cleans old caches and stays conservative", ()
   assert.match(sw, /cache\.addAll\(PRECACHE\)/, "install precaches the shell");
   assert.match(sw, /request\.method !== "GET"/, "only GET requests are intercepted");
   assert.match(sw, /url\.origin !== self\.location\.origin/, "cross-origin requests are left to the network");
-  assert.match(sw, /caches\.match\(request/, "fetch handler is cache-first");
+  assert.match(sw, /fetch\(request\)/, "fetch handler tries the network");
+  assert.match(sw, /caches\.match\(request/, "fetch handler falls back to the cache offline");
+  assert.ok(
+    sw.indexOf("fetch(request)") < sw.indexOf("caches.match(request"),
+    "fetch handler is network-first (network is attempted before the cache fallback)"
+  );
+  assert.match(sw, /cache\.put\(request/, "successful responses refresh the cache");
 });
 
 test("service worker registration in main.js is feature-guarded and failure-silent", () => {

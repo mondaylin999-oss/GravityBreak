@@ -8,8 +8,15 @@
  * Strategy, deliberately conservative:
  *  - install: precache the whole app shell into a versioned cache.
  *  - activate: delete every older cache, then claim clients.
- *  - fetch: GET requests only, same-origin only, cache-first. Anything
- *    cross-origin is left to the network untouched (no runtime caching).
+ *  - fetch: GET requests only, same-origin only, network-first with a
+ *    cache fallback: online players always get the newest deploy (and
+ *    the cache is refreshed from it), offline players get the cache.
+ *    Anything cross-origin is left to the network untouched.
+ *
+ * History: v1 shipped cache-first with a cache name that never changed,
+ * which pinned every returning player to the first build they ever
+ * cached — new deploys never reached them. v2 switches to network-first
+ * and the version bump purges the stale v1 caches on activate.
  *
  * The precache list is derived from index.html (its stylesheet, manifest,
  * icon and module script) plus the full transitive ES-module closure of
@@ -17,7 +24,7 @@
  * module is ever added without being listed here.
  */
 
-const CACHE_NAME = "gravity-break-v1";
+const CACHE_NAME = "gravity-break-v2";
 
 const PRECACHE = [
   "./",
@@ -87,13 +94,22 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return; // cross-origin: network only, never cached
   event.respondWith(
-    caches.match(request, { ignoreSearch: true }).then((cached) => {
-      if (cached) return cached;
-      return fetch(request).catch((err) => {
+    fetch(request)
+      .then((response) => {
+        // Refresh the cache from the live response so the offline copy
+        // tracks the newest deploy instead of freezing the first one.
+        if (response && response.ok) {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+        }
+        return response;
+      })
+      .catch(async () => {
+        const cached = await caches.match(request, { ignoreSearch: true });
+        if (cached) return cached;
         // Offline and not cached: navigations still get the app shell.
         if (request.mode === "navigate") return caches.match("index.html");
-        throw err;
-      });
-    })
+        throw new Error("offline and not cached");
+      })
   );
 });
