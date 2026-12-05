@@ -94,6 +94,49 @@ test("lava kills; falling out of the world costs 1 HP", () => {
   assert.ok(s.player.dead);
 });
 
+test("walking the map's outer shell is out of bounds, whatever gravity says (Evolution 2)", () => {
+  const s = new GameScene({ levelId: "1-1" });
+  const input = makeInput();
+  run(s, input, 0.3);
+  const H = s.map.h * TILE;
+  const p = s.player;
+  const safeBefore = { ...s.safe };
+
+  // Under-slab walk: flipped, grounded, feet plane on the map's bottom edge.
+  p.g = -1;
+  p.gravDir = -1;
+  p.grounded = true;
+  p.y = H;
+  assert.equal(s.onExteriorFace(), true, "under-slab stand is exterior");
+  // The shell must never be recorded as safe ground (the warp target).
+  s.trackSafeGround();
+  assert.deepEqual({ x: s.safe.x, y: s.safe.y, g: s.safe.g }, safeBefore, "exterior not recorded as safe");
+  s.outOfBounds();
+  assert.equal(p.hp, p.maxHp - 1, "under-slab walk costs 1 HP");
+  assert.ok(p.y < H, "warped back inside the map");
+
+  // Same for standing on top of the map's top row from outside.
+  const hp = p.hp;
+  p.g = 1;
+  p.gravDir = 1;
+  p.grounded = true;
+  p.y = -p.h; // feet plane at y=0, the top face of row 0
+  s.outOfBounds();
+  assert.equal(p.hp, hp - 1, "top-shell stand costs 1 HP");
+
+  // Controls: legitimate in-map ceiling/floor stands near the edges are fine.
+  p.g = -1;
+  p.grounded = true;
+  p.y = H - TILE; // hanging from a ceiling one tile above the bottom edge
+  assert.equal(s.onExteriorFace(), false, "in-map ceiling stand is interior");
+  s.outOfBounds();
+  assert.equal(p.hp, hp - 1, "in-map ceiling stand untouched");
+  p.g = 1;
+  p.y = TILE - p.h; // standing on a floor whose top face is one tile down
+  s.outOfBounds();
+  assert.equal(p.hp, hp - 1, "in-map floor stand untouched");
+});
+
 test("melee kills enemies and breaks crates", () => {
   const s = new GameScene({ levelId: "1-1" });
   const e = s.enemies[0];

@@ -120,14 +120,14 @@ export const LEVEL_2_1 = {
   movers: [{ x: W1 + 6, y: 13, w: 3, dx: 16, dy: 0, speed: 46 }],
   zones: [{ x: W2 + 10, y: 2, w: 17, h: 14, type: "up" }],
   terminals: [
-    "ECHO: That capsule is the gravity core itself. Take it — then press G to reverse gravity. The ceiling becomes your floor.",
+    "ECHO: That capsule is the gravity core itself. Take it — then press G to reverse gravity. The ceiling becomes your floor. Your fall carries through the flip, so fall fast and flip to slingshot upward — but the core needs contact to recharge: one flip per jump, then touch ground or ceiling.",
     "LAB LOG 2145-03-11: 'Containment field holding at 104%. Dr. Ilya insists the engine is stable. Director Vance has doubled the power draw.'",
     "ECHO: Moving platform. Ride it across — no floor below, and the ceiling is breached.",
     "LAB LOG 2145-03-12: 'Gravity well test 17. Inside the field, gravity points UP no matter what you do. Subjects adapt in seconds. Subject 07 adapted instantly.'",
   ],
   intro: [
     { who: "ECHO", text: "NOVA's Gravity Laboratory. Everything that went wrong started on the floor beneath us." },
-    { who: "ECHO", text: "My core module is stored here. With it, you can flip gravity at will." },
+    { who: "ECHO", text: "My core module is stored here. With it, you can flip gravity in mid-air — once per leap, and your momentum carries through." },
   ],
   outro: [{ who: "ECHO", text: "Deeper levels ahead. The wells down there are unstable — gravity shifts on its own." }],
 };

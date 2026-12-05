@@ -18,6 +18,7 @@ const SFX = {
   grab: { type: "triangle", f0: 500, f1: 380, dur: 0.05, vol: 0.2 },
   climb: { type: "triangle", f0: 380, f1: 600, dur: 0.08, vol: 0.18 },
   gravity: { type: "sine", f0: 180, f1: 900, dur: 0.22, vol: 0.25, f2: 450 },
+  flipReady: { type: "sine", f0: 660, f1: 990, dur: 0.07, vol: 0.1 },
   deny: { type: "square", f0: 160, f1: 120, dur: 0.1, vol: 0.12 },
   melee: { noiseOnly: true, dur: 0.08, vol: 0.18, filter: 4200 },
   shot: { type: "sawtooth", f0: 1200, f1: 400, dur: 0.12, vol: 0.13 },

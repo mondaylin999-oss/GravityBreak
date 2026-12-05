@@ -1013,7 +1013,7 @@ function makeInput(a, first, step) {
     released: () => false,
   };
 }
-const SNAP_KEYS = ["x", "y", "w", "h", "vx", "vy", "facing", "gravDir", "g", "zeroG", "grounded", "wasGrounded", "coyote", "jumpBuffer", "jumpsLeft", "jumpCut", "wallDir", "wallSlide", "wallLock", "wallRunTimer", "wallRunUsed", "dashTimer", "dashCooldown", "dashDir", "sliding", "slideTimer", "hanging", "hangDir", "hangTileX", "hangEdge", "hangCooldown", "flipCooldown", "airTime", "landTimer"];
+const SNAP_KEYS = ["x", "y", "w", "h", "vx", "vy", "facing", "gravDir", "g", "zeroG", "grounded", "wasGrounded", "coyote", "jumpBuffer", "jumpsLeft", "jumpCut", "wallDir", "wallSlide", "wallLock", "wallRunTimer", "wallRunUsed", "dashTimer", "dashCooldown", "dashDir", "sliding", "slideTimer", "hanging", "hangDir", "hangTileX", "hangEdge", "hangCooldown", "flipCooldown", "flipsLeft", "airTime", "landTimer"];
 function snap(p) {
   const s = {};
   for (const k of SNAP_KEYS) s[k] = p[k];
@@ -1328,6 +1328,14 @@ export function pressureCheck(def, { maxExpansions = 250000, seed = hashString(d
     const x0 = Math.floor((p.x + 2) / TILE), x1 = Math.floor((p.x + p.w - 3) / TILE);
     const y0 = Math.floor((p.y + 3) / TILE), y1 = Math.floor((p.y + p.h - 3) / TILE);
     for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) if (HAZ.has(map.get(tx, ty))) return true;
+    // Under-slab trap (Evolution Pass 1): with gravity reversed below the
+    // floor line, the player is walking the underside of the world's bottom
+    // slab — a dead end the best-first heuristic loves (metres from the exit
+    // in Euclidean distance, unreachable: flipping drops them out of the
+    // world). The heavier fall gravity made this state cheap to reach, so
+    // unpruned searches drown in it (2-1: 200k expansions without finding
+    // the mover route; pruned: 326). The intended routes never go there.
+    if (p.g === -1 && p.y > H - 16) return true;
     return p.y > H + 40 || p.y + p.h < -60;
   };
   const hz = makeHazards(def, map, seed);
@@ -1339,7 +1347,7 @@ export function pressureCheck(def, { maxExpansions = 250000, seed = hashString(d
   const start = new Player(level.spawn.x, level.spawn.y, abilitiesForLevel(def.id));
   const seen = new Set();
   const keyOf = (p, t, hstate, cstate) =>
-    `${Math.floor(p.x / 6)},${Math.floor(p.y / 6)},${p.g},${p.grounded ? 1 : 0},${p.jumpsLeft},${p.dashCooldown > 0 ? 1 : 0},${Math.sign(Math.round(p.vx / 60))},${p.vy * p.g < -50 ? -1 : p.vy * p.g > 50 ? 1 : 0},${p.grapple ? 1 : 0},${p.abilities.size},${p.hanging ? 1 : 0},${level.zones.some((z) => z.type === "anomaly") || movers.length ? Math.floor(t / 0.8) % 8 : 0},${hz.keyPart(hstate, p, t)}${col.keyPart(cstate, p)}`;
+    `${Math.floor(p.x / 6)},${Math.floor(p.y / 6)},${p.g},${p.grounded ? 1 : 0},${p.jumpsLeft},${p.flipsLeft},${p.dashCooldown > 0 ? 1 : 0},${Math.sign(Math.round(p.vx / 60))},${p.vy * p.g < -50 ? -1 : p.vy * p.g > 50 ? 1 : 0},${p.grapple ? 1 : 0},${p.abilities.size},${p.hanging ? 1 : 0},${level.zones.some((z) => z.type === "anomaly") || movers.length ? Math.floor(t / 0.8) % 8 : 0},${hz.keyPart(hstate, p, t)}${col.keyPart(cstate, p)}`;
   const open = [{ s: snap(start), t: 0, hz: hz.save(), col: col.save(), d: 0, parent: null, action: null, f: 0 }];
   let expansions = 0;
   const pop = () => {
@@ -1628,6 +1636,14 @@ export function combatCheck(def, { maxExpansions = 300000, seed = hashString(def
     const x0 = Math.floor((p.x + 2) / TILE), x1 = Math.floor((p.x + p.w - 3) / TILE);
     const y0 = Math.floor((p.y + 3) / TILE), y1 = Math.floor((p.y + p.h - 3) / TILE);
     for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) if (HAZ.has(map.get(tx, ty))) return true;
+    // Under-slab trap (Evolution Pass 1): with gravity reversed below the
+    // floor line, the player is walking the underside of the world's bottom
+    // slab — a dead end the best-first heuristic loves (metres from the exit
+    // in Euclidean distance, unreachable: flipping drops them out of the
+    // world). The heavier fall gravity made this state cheap to reach, so
+    // unpruned searches drown in it (2-1: 200k expansions without finding
+    // the mover route; pruned: 326). The intended routes never go there.
+    if (p.g === -1 && p.y > H - 16) return true;
     return p.y > H + 40 || p.y + p.h < -60;
   };
   // Probe mode (one enemy, see combatProbe): timed hazards are left out so the
@@ -1773,7 +1789,7 @@ export function combatCheck(def, { maxExpansions = 300000, seed = hashString(def
     // a fingerprint of the whole path prefix (the debris-key lesson from Pass 9)
     // and fragmented the guardian probes into an out-of-memory flood (Pass 12).
     const pk = state.pr.filter((pr) => pr.owner === "enemy" && Math.abs(pr.x - p.x) < 220 && Math.abs(pr.y - p.y) < 160).length;
-    return `${Math.floor(p.x / 6)},${Math.floor(p.y / 6)},${p.g},${p.grounded ? 1 : 0},${p.jumpsLeft},${p.dashCooldown > 0 ? 1 : 0},${Math.sign(Math.round(p.vx / 60))},${p.vy * p.g < -50 ? -1 : p.vy * p.g > 50 ? 1 : 0},${p.grapple ? 1 : 0},${p.abilities.size},${p.hanging ? 1 : 0},${level.zones.some((z) => z.type === "anomaly") || movers.length ? Math.floor(t / 0.8) % 8 : 0},hp${p.hp},en${Math.floor(p.energy / 20)},${p.iframes > 0 ? 1 : 0}${hz ? `,${hz.keyPart(state.hz, p, t)}` : ""}${col.keyPart(state.col, p)}${ek}|pr${pk}`;
+    return `${Math.floor(p.x / 6)},${Math.floor(p.y / 6)},${p.g},${p.grounded ? 1 : 0},${p.jumpsLeft},${p.flipsLeft},${p.dashCooldown > 0 ? 1 : 0},${Math.sign(Math.round(p.vx / 60))},${p.vy * p.g < -50 ? -1 : p.vy * p.g > 50 ? 1 : 0},${p.grapple ? 1 : 0},${p.abilities.size},${p.hanging ? 1 : 0},${level.zones.some((z) => z.type === "anomaly") || movers.length ? Math.floor(t / 0.8) % 8 : 0},hp${p.hp},en${Math.floor(p.energy / 20)},${p.iframes > 0 ? 1 : 0}${hz ? `,${hz.keyPart(state.hz, p, t)}` : ""}${col.keyPart(state.col, p)}${ek}|pr${pk}`;
   };
   const targetMaxHp = probe >= 0 ? initialState.en[probe].hp : 0;
   const open = [{ s: snapCombat(start), t: 0, st: initialState, d: 0, parent: null, action: null, kills: 0, thp: targetMaxHp, f: 0 }];
@@ -1934,7 +1950,11 @@ export function combatCheck(def, { maxExpansions = 300000, seed = hashString(def
  * confined to the enemy's neighbourhood). Proves no enemy is unkillable or
  * degenerate for the kit its level provides, and prices each fight in HP. */
 export function combatProbe(def, index, opts = {}) {
-  return combatCheck(def, { maxExpansions: 30000, ...opts, probe: index });
+  // Evolution Pass 2: the cap was 30k, but under momentum-flip physics the
+  // 5-2 gravity-guardian probe (#5) needs 43,717 expansions to find its
+  // kill (verified at a raised cap — the enemy was always killable, the
+  // search was starved). 60k gives headroom without changing the assertion.
+  return combatCheck(def, { maxExpansions: 60000, ...opts, probe: index });
 }
 
 /* ------------------------------------------------------------------ CLI */

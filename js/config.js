@@ -16,6 +16,15 @@ export const PHYS = {
   jumpVel: 312, // ≈ 3.3 tiles
   doubleJumpVel: 272, // ≈ 2.5 tiles
   jumpCutFactor: 0.45,
+  // Evolution Pass 1 — asymmetric gravity curve (Celeste-style): the rise
+  // keeps base gravity, the apex band (|vy| < apexBand) floats at a
+  // fraction of it, and the fall is heavier so descents snap instead of
+  // drifting. Holding DOWN while falling fast-falls even harder.
+  fallGravityMult: 1.55,
+  apexGravityMult: 0.5,
+  apexBand: 55,
+  fastFallMult: 2.3,
+  fastFallMax: 540,
   coyoteTime: 0.1,
   jumpBuffer: 0.12,
   wallSlideMax: 72,
@@ -35,6 +44,17 @@ export const PHYS = {
   zeroGAccel: 420,
   zeroGMax: 120,
   flipCooldown: 0.22,
+  // Evolution Pass 2 — momentum flips: a gravity flip keeps this fraction
+  // of vy (was a hardcoded 0.35 in onGravityChanged), so falling fast and
+  // flipping slingshots instead of braking. Rationed by Player.flipsLeft:
+  // one flip per airtime, refreshed by ground/ceiling contact.
+  // Factor tuned against the bots (see EVOLUTION_PASS_2.md): the plan's
+  // 0.85 made 3-2's gunship-chase survival line collapse (16 px margins
+  // with unlimited flips; no line found in 1.5M search expansions once the
+  // flip budget applied, and 0.75 still failed at the 250k cap). At 0.70
+  // the line is back to healthy margins (56 px) and every other check in
+  // the battery is unchanged — still double the old 0.35 preservation.
+  flipMomentum: 0.7,
 };
 
 export const PLAYER = {

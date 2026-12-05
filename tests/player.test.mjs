@@ -515,3 +515,165 @@ test("grapple swing input builds sideways momentum along the rope", () => {
   const d = Math.hypot(p.cx - ANCHOR.x, p.cy - ANCHOR.y);
   assert.ok(d <= p.grapple.len + 2, "rope constraint holds while swinging");
 });
+
+/* ---- Evolution Pass 1: asymmetric gravity, fast-fall, squash & stretch, skid ---- */
+
+test("gravity curve: fall is heavier than rise, apex floats (Evolution 1)", () => {
+  const w = worldFrom(FLOOR_ROOM);
+  const dt = 1 / 120;
+  const deltaVy = (vy0) => {
+    const p = new Player(3 * TILE, 5 * TILE, ALL_ABILITIES);
+    p.vy = vy0;
+    p.update(dt, makeInput(), w);
+    return p.vy - vy0;
+  };
+  const rise = deltaVy(-200); // rising fast: base gravity
+  const apex = deltaVy(-30); // near apex: halved gravity (hang time)
+  const fall = deltaVy(100); // falling: heavy gravity
+  assert.ok(Math.abs(rise - PHYS.gravity * dt) < 0.6, `rise Δvy=${rise}`);
+  assert.ok(Math.abs(apex - PHYS.gravity * PHYS.apexGravityMult * dt) < 0.6, `apex Δvy=${apex}`);
+  assert.ok(Math.abs(fall - PHYS.gravity * PHYS.fallGravityMult * dt) < 0.6, `fall Δvy=${fall}`);
+  assert.ok(fall > rise * 1.4, "fall gravity clearly stronger than rise");
+});
+
+test("fast-fall: holding DOWN dives past the normal fall cap (Evolution 1)", () => {
+  const rows = [];
+  for (let i = 0; i < 40; i++) rows.push("#..........#");
+  rows[0] = "############";
+  rows[39] = "############";
+  const w = worldFrom(rows);
+  const drop = (useDown) => {
+    const p = new Player(3 * TILE, 2 * TILE, ALL_ABILITIES);
+    const input = makeInput();
+    if (useDown) input.hold("down");
+    step(p, input, w, 0.5);
+    return p;
+  };
+  const plain = drop(false);
+  const fast = drop(true);
+  assert.equal(plain.grounded, false);
+  assert.equal(fast.grounded, false);
+  assert.ok(plain.vy <= PHYS.maxFall + 0.01, `plain vy=${plain.vy}`);
+  assert.ok(fast.vy > plain.vy + 100, `fast vy=${fast.vy} vs plain ${plain.vy}`);
+  assert.ok(fast.vy <= PHYS.fastFallMax + 0.01, `fast vy=${fast.vy} capped`);
+  assert.equal(fast.fastFalling, true);
+  assert.equal(plain.fastFalling, false);
+});
+
+test("squash & stretch: jump stretches, landing squashes, then recovers (Evolution 1)", () => {
+  const w = worldFrom(FLOOR_ROOM);
+  const dt = 1 / 120;
+  // stretch on jump
+  const p = spawn(w);
+  const input = makeInput();
+  input.tap("jump");
+  p.update(dt, input, w);
+  input.endFrame();
+  assert.ok(p.squash > 1.1, `squash after jump=${p.squash}`);
+  // squash on landing from a drop
+  const q = new Player(3 * TILE, 2 * TILE, ALL_ABILITIES);
+  const none = makeInput();
+  let landed = false;
+  for (let i = 0; i < 240 && !landed; i++) {
+    q.update(dt, none, w);
+    none.endFrame();
+    if (q.grounded) landed = true;
+  }
+  assert.ok(landed, "drop landed");
+  assert.ok(q.squash < 0.93, `squash on land=${q.squash}`);
+  // recovery back to neutral
+  step(q, none, w, 0.5);
+  assert.ok(Math.abs(q.squash - 1) < 0.03, `squash recovered=${q.squash}`);
+});
+
+test("skid event fires when reversing against ground momentum (Evolution 1)", () => {
+  const w = worldFrom(FLOOR_ROOM);
+  const dt = 1 / 120;
+  const p = spawn(w);
+  const input = makeInput();
+  input.hold("right");
+  input.hold("sprint");
+  step(p, input, w, 0.45);
+  assert.ok(p.vx > 120, `built speed vx=${p.vx}`);
+  input.release("right");
+  input.hold("left");
+  let sawSkid = false;
+  for (let i = 0; i < 30 && !sawSkid; i++) {
+    p.update(dt, input, w);
+    input.endFrame();
+    if (p.events.some((e) => e.name === "skid")) sawSkid = true;
+  }
+  assert.ok(sawSkid, "skid event emitted on hard reversal");
+});
+
+/* ---- Evolution Pass 2: momentum flips + one flip per airtime ---- */
+
+test("momentum flip: vy is preserved at the flip factor, not braked (Evolution 2)", () => {
+  const w = worldFrom(FLOOR_ROOM);
+  const dt = 1 / 120;
+  const p = new Player(3 * TILE, 5 * TILE, ALL_ABILITIES);
+  p.vy = 300; // falling fast
+  const input = makeInput();
+  input.tap("gravity");
+  p.update(dt, input, w);
+  input.endFrame();
+  assert.equal(p.gravDir, -1, "gravity flipped");
+  assert.equal(p.flipsLeft, 0, "the flip was spent");
+  // One step after the flip, vy carries PHYS.flipMomentum of the fall,
+  // minus exactly one step of reversed gravity — far above the old 0.35
+  // brake (which would read ≈0.32 here).
+  const ratio = p.vy / 300;
+  const expected = PHYS.flipMomentum - (PHYS.gravity * dt) / 300;
+  assert.ok(Math.abs(ratio - expected) < 0.04, `vy ratio after flip=${ratio}, expected≈${expected}`);
+  assert.ok(ratio > 0.55, `ratio ${ratio} is well above the old brake`);
+});
+
+test("one flip per airtime: second mid-air flip denied, landing recharges (Evolution 2)", () => {
+  const w = worldFrom(FLOOR_ROOM);
+  const dt = 1 / 120;
+  const p = spawn(w);
+  const input = makeInput();
+  assert.equal(p.flipsLeft, 1, "flip ready on the ground");
+  input.tap("gravity");
+  step(p, input, w, dt);
+  assert.equal(p.gravDir, -1);
+  assert.equal(p.flipsLeft, 0, "flip spent");
+  // Wait out the flip cooldown while still airborne, then try again.
+  step(p, input, w, PHYS.flipCooldown + 0.1);
+  assert.equal(p.grounded, false, "still airborne");
+  input.tap("gravity");
+  p.update(dt, input, w);
+  assert.ok(p.events.some((e) => e.name === "flipDenied"), "denied event fired");
+  input.endFrame();
+  assert.equal(p.gravDir, -1, "second mid-air flip did not happen");
+  assert.equal(p.flipsLeft, 0);
+  // Land on the ceiling: the budget refreshes and the cue fires on that step.
+  let sawReady = false;
+  for (let i = 0; i < 240 && !p.grounded; i++) {
+    p.update(dt, input, w);
+    input.endFrame();
+    if (p.events.some((e) => e.name === "flipReady")) sawReady = true;
+  }
+  assert.equal(p.grounded, true, "landed on the ceiling");
+  assert.equal(p.y, TILE, "standing on the ceiling");
+  assert.equal(p.flipsLeft, 1, "flip recharged on landing");
+  assert.ok(sawReady, "flipReady cue fired on recharge");
+  // And the recharged flip works.
+  input.tap("gravity");
+  step(p, input, w, dt);
+  assert.equal(p.gravDir, 1, "flip works again after recharge");
+});
+
+test("zone-forced gravity does not spend the player's flip (Evolution 2)", () => {
+  const zoneUp = { type: "up" };
+  const w = worldFrom(FLOOR_ROOM, { zoneAt: (x) => (x > 10 * TILE && x < 14 * TILE ? zoneUp : null) });
+  const p = spawn(w, 12);
+  assert.equal(p.g, -1, "zone forced gravity up");
+  assert.equal(p.flipsLeft, 1, "forced flip left the budget untouched");
+  // The player's own flip input inside a forcing zone is denied, budget intact.
+  const input = makeInput();
+  input.tap("gravity");
+  p.update(1 / 120, input, w);
+  assert.ok(p.events.some((e) => e.name === "flipDenied"), "denied inside forcing zone");
+  assert.equal(p.flipsLeft, 1);
+});

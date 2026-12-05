@@ -45,7 +45,7 @@ function makeInput(a, first, step) {
   };
 }
 
-const SNAP_KEYS = ["x", "y", "w", "h", "vx", "vy", "facing", "gravDir", "g", "zeroG", "grounded", "wasGrounded", "coyote", "jumpBuffer", "jumpsLeft", "jumpCut", "wallDir", "wallSlide", "wallLock", "wallRunTimer", "wallRunUsed", "dashTimer", "dashCooldown", "dashDir", "sliding", "slideTimer", "hanging", "hangDir", "hangTileX", "hangEdge", "hangCooldown", "flipCooldown", "airTime", "landTimer"];
+const SNAP_KEYS = ["x", "y", "w", "h", "vx", "vy", "facing", "gravDir", "g", "zeroG", "grounded", "wasGrounded", "coyote", "jumpBuffer", "jumpsLeft", "jumpCut", "wallDir", "wallSlide", "wallLock", "wallRunTimer", "wallRunUsed", "dashTimer", "dashCooldown", "dashDir", "sliding", "slideTimer", "hanging", "hangDir", "hangTileX", "hangEdge", "hangCooldown", "flipCooldown", "flipsLeft", "airTime", "landTimer"];
 function snap(p) {
   const s = {};
   for (const k of SNAP_KEYS) s[k] = p[k];
@@ -95,12 +95,20 @@ export function botCheck(def, { maxExpansions = 60000, verbose = false } = {}) {
     const x0 = Math.floor((p.x + 2) / TILE), x1 = Math.floor((p.x + p.w - 3) / TILE);
     const y0 = Math.floor((p.y + 3) / TILE), y1 = Math.floor((p.y + p.h - 3) / TILE);
     for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) if (HAZ.has(map.get(tx, ty))) return true;
+    // Under-slab trap (Evolution Pass 1): with gravity reversed below the
+    // floor line, the player is walking the underside of the world's bottom
+    // slab — a dead end the best-first heuristic loves (metres from the exit
+    // in Euclidean distance, unreachable: flipping drops them out of the
+    // world). The heavier fall gravity made this state cheap to reach, so
+    // unpruned searches drown in it (2-1: 200k expansions without finding
+    // the mover route; pruned: 326). The intended routes never go there.
+    if (p.g === -1 && p.y > H - 16) return true;
     return p.y > H + 40 || p.y + p.h < -60;
   };
   const upgrades = level.upgrades.map((u) => ({ ...u }));
   const start = new Player(level.spawn.x, level.spawn.y, abilitiesForLevel(def.id));
   const seen = new Set();
-  const keyOf = (p, t) => `${Math.floor(p.x / 6)},${Math.floor(p.y / 6)},${p.g},${p.grounded ? 1 : 0},${p.jumpsLeft},${p.dashCooldown > 0 ? 1 : 0},${Math.sign(Math.round(p.vx / 60))},${p.vy * p.g < -50 ? -1 : p.vy * p.g > 50 ? 1 : 0},${p.grapple ? 1 : 0},${p.abilities.size},${p.hanging ? 1 : 0},${level.zones.some((z) => z.type === "anomaly") || movers.length ? Math.floor(t / 0.8) % 8 : 0}`;
+  const keyOf = (p, t) => `${Math.floor(p.x / 6)},${Math.floor(p.y / 6)},${p.g},${p.grounded ? 1 : 0},${p.jumpsLeft},${p.flipsLeft},${p.dashCooldown > 0 ? 1 : 0},${Math.sign(Math.round(p.vx / 60))},${p.vy * p.g < -50 ? -1 : p.vy * p.g > 50 ? 1 : 0},${p.grapple ? 1 : 0},${p.abilities.size},${p.hanging ? 1 : 0},${level.zones.some((z) => z.type === "anomaly") || movers.length ? Math.floor(t / 0.8) % 8 : 0}`;
   // best-first by distance to goal (plus a little depth so it doesn't dither)
   const open = [{ s: snap(start), t: 0, d: 0 }];
   let best = Infinity;

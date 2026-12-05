@@ -10,7 +10,8 @@ import { T } from "../engine/tilemap.js";
  *   - jump: rise 3 cells (+2 with double jump), one sideways cell per vertical cell, plus apex drift
  *   - wall jump: rise 2 from a wall, must alternate walls (no single-wall climbing)
  *   - dash: up to 3 cells horizontally once per airtime
- *   - gravity flip (if unlocked) anywhere outside forcing zones; zones force/zero gravity
+ *   - gravity flip (if unlocked) anywhere outside forcing zones; zones force/zero gravity;
+ *     one flip per airtime (Evolution Pass 2), refreshed by landing — the `fl` state bit
  *   - grapple: swing to cells within rope range of an anchor with clear line of sight
  * Moving-platform paths count as standable support.
  */
@@ -61,10 +62,10 @@ export function analyze(level, abilities, opts = {}) {
   const fitsCrouch = (x, f) => !blocked(x, f);
   const grounded = (x, f, g) => supportAt(x, f + g);
 
-  // State key: x, f (feet row), g(0/1), mode, rise(0..5), dj(0/1), dash(0/1), wall(0..2)
+  // State key: x, f (feet row), g(0/1), mode, rise(0..5), dj(0/1), dash(0/1), wall(0..2), flip(0/1)
   // mode: 0 ground-stand, 1 ground-crouch, 2 air
-  // Dense visited table: x, f, g(2), m(3), r(0..5), dj(2), d(2), wl(3)
-  const STATES = 2 * 3 * 6 * 2 * 2 * 3;
+  // Dense visited table: x, f, g(2), m(3), r(0..5), dj(2), d(2), wl(3), fl(2)
+  const STATES = 2 * 3 * 6 * 2 * 2 * 3 * 2;
   const seen = new Uint8Array(w * h * STATES);
   let seenCount = 0;
   const reachedCells = new Uint8Array(w * h);
@@ -72,7 +73,7 @@ export function analyze(level, abilities, opts = {}) {
   const swingCache = new Map();
   const target = opts.target || null;
   let found = false;
-  const key = (s) => ((((((s.f * w + s.x) * 2 + (s.g > 0 ? 1 : 0)) * 3 + s.m) * 6 + s.r) * 2 + s.dj) * 2 + s.d) * 3 + s.wl;
+  const key = (s) => (((((((s.f * w + s.x) * 2 + (s.g > 0 ? 1 : 0)) * 3 + s.m) * 6 + s.r) * 2 + s.dj) * 2 + s.d) * 3 + s.wl) * 2 + (s.fl ?? 1);
   const push = (s) => {
     if (s.x < 0 || s.x >= w || s.f < 0 || s.f >= h) return;
     const k = key(s);
@@ -95,13 +96,14 @@ export function analyze(level, abilities, opts = {}) {
 
   const start = level.spawn;
   const startFeet = start.ty;
-  push({ x: start.tx, f: startFeet, g: 1, m: 2, r: 0, dj: rise2 ? 1 : 0, d: canDash ? 1 : 0, wl: 0 });
+  push({ x: start.tx, f: startFeet, g: 1, m: 2, r: 0, dj: rise2 ? 1 : 0, d: canDash ? 1 : 0, wl: 0, fl: 1 });
   for (const extra of opts.extraStarts || []) push(extra);
 
-  const air = (x, f, g, r, dj, d, wl) => {
+  const air = (x, f, g, r, dj, d, wl, fl = 1) => {
     g = effG(x, f, g);
-    if (grounded(x, f, g) && fits(x, f, g) && r === 0) return { x, f, g, m: 0, r: 0, dj: 0, d: 0, wl: 0 };
-    return { x, f, g, m: 2, r, dj, d, wl };
+    // Landing refreshes every per-airtime budget, the flip included.
+    if (grounded(x, f, g) && fits(x, f, g) && r === 0) return { x, f, g, m: 0, r: 0, dj: 0, d: 0, wl: 0, fl: 1 };
+    return { x, f, g, m: 2, r, dj, d, wl, fl };
   };
 
   while (queue.length && !found) {
@@ -113,17 +115,22 @@ export function analyze(level, abilities, opts = {}) {
       for (let dx = -1; dx <= 1; dx++)
         for (let dy = -1; dy <= 1; dy++) {
           if (!dx && !dy) continue;
-          if (fits(x + dx, f + dy, g)) push(air(x + dx, f + dy, g, 0, 1, canDash ? 1 : 0, 0));
+          if (fits(x + dx, f + dy, g)) push(air(x + dx, f + dy, g, 0, 1, canDash ? 1 : 0, 0, s.fl));
         }
     }
 
     // Gravity flip (not inside forcing zones). Anomaly zones allow either direction.
-    if ((canFlip && zone !== "up" && zone !== "down") || zone === "anomaly") {
+    // Evolution Pass 2: the player's own flip spends the one-per-airtime
+    // budget (fl); an anomaly zone flipping you is environmental — the
+    // player's input is denied there — so it leaves the budget untouched.
+    const ownFlip = canFlip && zone !== "up" && zone !== "down" && zone !== "anomaly" && s.fl > 0;
+    if (ownFlip || zone === "anomaly") {
       const nf = f - g; // head cell becomes the new feet cell
       const ng = -g;
+      const nfl = ownFlip ? 0 : s.fl;
       if (s.m === 1) {
-        if (fits(x, f, ng)) push(air(x, f, ng, 0, rise2 ? 1 : 0, canDash ? 1 : 0, 0));
-      } else if (fits(x, nf, ng)) push(air(x, nf, ng, 0, rise2 ? 1 : 0, canDash ? 1 : 0, 0));
+        if (fits(x, f, ng)) push(air(x, f, ng, 0, rise2 ? 1 : 0, canDash ? 1 : 0, 0, nfl));
+      } else if (fits(x, nf, ng)) push(air(x, nf, ng, 0, rise2 ? 1 : 0, canDash ? 1 : 0, 0, nfl));
     }
 
     // Grapple swing: any body position within rope range of a visible anchor "above" us.
@@ -152,7 +159,7 @@ export function analyze(level, abilities, opts = {}) {
             }
           swingCache.set(ck, targets);
         }
-        for (let i = 0; i < targets.length; i += 2) push(air(targets[i], targets[i + 1], g, 2, rise2 ? 1 : 0, canDash ? 1 : 0, 0));
+        for (let i = 0; i < targets.length; i += 2) push(air(targets[i], targets[i + 1], g, 2, rise2 ? 1 : 0, canDash ? 1 : 0, 0, s.fl));
       }
     }
 
@@ -161,10 +168,10 @@ export function analyze(level, abilities, opts = {}) {
       for (const dx of [-1, 1]) {
         const nx = x + dx;
         if (fits(nx, f, g)) {
-          if (grounded(nx, f, g)) push({ x: nx, f, g, m: 0, r: 0, dj: 0, d: 0, wl: 0 });
-          else push(air(nx, f, g, 0, rise2 ? 1 : 0, canDash ? 1 : 0, 0));
+          if (grounded(nx, f, g)) push({ x: nx, f, g, m: 0, r: 0, dj: 0, d: 0, wl: 0, fl: 1 });
+          else push(air(nx, f, g, 0, rise2 ? 1 : 0, canDash ? 1 : 0, 0, s.fl));
         } else if (canSlide && fitsCrouch(nx, f) && grounded(nx, f, g)) {
-          push({ x: nx, f, g, m: 1, r: 0, dj: 0, d: 0, wl: 0 });
+          push({ x: nx, f, g, m: 1, r: 0, dj: 0, d: 0, wl: 0, fl: 1 });
         }
         // Dash along the ground
         if (canDash && !crouch) {
@@ -173,16 +180,16 @@ export function analyze(level, abilities, opts = {}) {
             let ok = true;
             for (let j = 1; j <= k; j++) if (!fits(x + dx * j, f, g)) ok = false;
             if (!ok) break;
-            push(air(tx, f, g, 0, rise2 ? 1 : 0, 0, 0));
+            push(air(tx, f, g, 0, rise2 ? 1 : 0, 0, 0, s.fl));
           }
         }
       }
       if (crouch) {
-        if (fits(x, f, g)) push({ x, f, g, m: 0, r: 0, dj: 0, d: 0, wl: 0 });
+        if (fits(x, f, g)) push({ x, f, g, m: 0, r: 0, dj: 0, d: 0, wl: 0, fl: 1 });
         continue;
       }
       // Jump
-      push({ x, f, g, m: 2, r: rise1, dj: rise2 ? 1 : 0, d: canDash ? 1 : 0, wl: 0 });
+      push({ x, f, g, m: 2, r: rise1, dj: rise2 ? 1 : 0, d: canDash ? 1 : 0, wl: 0, fl: s.fl });
       continue;
     }
 
@@ -192,11 +199,11 @@ export function analyze(level, abilities, opts = {}) {
       for (const dx of [-1, 0, 1]) {
         const nx = x + dx;
         const nf = f - g;
-        if (fits(nx, nf, g) && (dx === 0 || fits(nx, f, g) || fits(x, nf, g))) push({ x: nx, f: nf, g: effG(nx, nf, g), m: 2, r: r - 1, dj, d, wl });
-        else if (dx === 0) push({ x, f, g, m: 2, r: 0, dj, d, wl }); // bonk
+        if (fits(nx, nf, g) && (dx === 0 || fits(nx, f, g) || fits(x, nf, g))) push({ x: nx, f: nf, g: effG(nx, nf, g), m: 2, r: r - 1, dj, d, wl, fl: s.fl });
+        else if (dx === 0) push({ x, f, g, m: 2, r: 0, dj, d, wl, fl: s.fl }); // bonk
       }
       // apex drift at the top of the arc
-      if (r === 1) for (const dx of [-1, 1]) if (fits(x + dx, f, g)) push(air(x + dx, f, g, 0, dj, d, wl));
+      if (r === 1) for (const dx of [-1, 1]) if (fits(x + dx, f, g)) push(air(x + dx, f, g, 0, dj, d, wl, s.fl));
     } else {
       // falling (with sideways control); landing handled by air()
       for (const dx of [-1, 0, 1]) {
@@ -204,12 +211,12 @@ export function analyze(level, abilities, opts = {}) {
         const nf = f + g;
         if (nf < 0 || nf >= h) continue; // falling out of the map = death
         if (grounded(x, f, g) && fits(x, f, g)) {
-          push({ x, f, g, m: 0, r: 0, dj: 0, d: 0, wl: 0 });
+          push({ x, f, g, m: 0, r: 0, dj: 0, d: 0, wl: 0, fl: 1 });
           break;
         }
-        if (fits(nx, nf, g) && (dx === 0 || fits(nx, f, g) || fits(x, nf, g))) push(air(nx, nf, g, 0, dj, d, wl));
+        if (fits(nx, nf, g) && (dx === 0 || fits(nx, f, g) || fits(x, nf, g))) push(air(nx, nf, g, 0, dj, d, wl, s.fl));
       }
-      if (dj) push({ x, f, g, m: 2, r: rise2, dj: 0, d, wl });
+      if (dj) push({ x, f, g, m: 2, r: rise2, dj: 0, d, wl, fl: s.fl });
     }
     // Air dash
     if (d) {
@@ -218,7 +225,7 @@ export function analyze(level, abilities, opts = {}) {
           let ok = true;
           for (let j = 1; j <= k; j++) if (!fits(x + dx * j, f, g)) ok = false;
           if (!ok) break;
-          push(air(x + dx * k, f, g, 0, dj, 0, wl));
+          push(air(x + dx * k, f, g, 0, dj, 0, wl, s.fl));
         }
       }
     }
@@ -230,7 +237,7 @@ export function analyze(level, abilities, opts = {}) {
         if (blocked(x + side, f) && blocked(x + side, f - g)) {
           const nx = x - side;
           const nf = f - g;
-          if (fits(nx, nf, g)) push({ x: nx, f: nf, g, m: 2, r: 2, dj: rise2 ? 1 : 0, d, wl: code });
+          if (fits(nx, nf, g)) push({ x: nx, f: nf, g, m: 2, r: 2, dj: rise2 ? 1 : 0, d, wl: code, fl: s.fl });
         }
       }
     }
@@ -266,7 +273,7 @@ export function checkLevel(level, startAbilities) {
     if (!reachedAny(result)(u)) issues.push(`upgrade at ${u.tx},${u.ty} unreachable`);
     else if (u.ability) {
       abilities = [...abilities, u.ability];
-      const second = analyze(level, abilities, { extraStarts: [{ x: u.tx, f: u.ty, g: 1, m: 2, r: 0, dj: 0, d: 0, wl: 0 }, { x: u.tx, f: u.ty, g: -1, m: 2, r: 0, dj: 0, d: 0, wl: 0 }] });
+      const second = analyze(level, abilities, { extraStarts: [{ x: u.tx, f: u.ty, g: 1, m: 2, r: 0, dj: 0, d: 0, wl: 0, fl: 1 }, { x: u.tx, f: u.ty, g: -1, m: 2, r: 0, dj: 0, d: 0, wl: 0, fl: 1 }] });
       const merged = new Uint8Array(result.reachedCells.length);
       for (let i = 0; i < merged.length; i++) merged[i] = result.reachedCells[i] | second.reachedCells[i];
       result = { reachedCells: merged, reached: (tx, ty) => tx >= 0 && tx < level.w && ty >= 0 && ty < level.h && merged[ty * level.w + tx] === 1 };

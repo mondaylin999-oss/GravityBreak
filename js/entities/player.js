@@ -52,6 +52,7 @@ export class Player {
     this.hangCooldown = 0;
     this.grapple = null; // {x, y, len}
     this.flipCooldown = 0;
+    this.flipsLeft = 1; // Evolution Pass 2: one gravity flip per airtime (refreshed on surface contact)
     this.iframes = 0;
     this.hurtTimer = 0;
     this.dead = false;
@@ -61,6 +62,9 @@ export class Player {
     this.meleeHits = new Set();
     this.shotCooldown = 0;
     this.landTimer = 0;
+    this.squash = 1; // visual only: >1 stretched (jump), <1 squashed (land); renderer reads it
+    this.skidTimer = 0;
+    this.fastFalling = false;
     this.platform = null;
     this.anim = "idle";
     this.animTime = 0;
@@ -167,6 +171,9 @@ export class Player {
     this.meleeTimer = Math.max(0, this.meleeTimer - dt);
     this.shotCooldown = Math.max(0, this.shotCooldown - dt);
     this.landTimer = Math.max(0, this.landTimer - dt);
+    this.skidTimer = Math.max(0, this.skidTimer - dt);
+    // Squash & stretch springs back to neutral (~0.1 s).
+    this.squash += (1 - this.squash) * Math.min(1, dt * 11);
     this.energy = Math.min(this.maxEnergy, this.energy + PLAYER.energyRegen * dt);
 
     // ---- ride moving platforms
@@ -195,10 +202,16 @@ export class Player {
     if (input.pressed("jump")) this.jumpBuffer = PHYS.jumpBuffer;
 
     // ---- gravity switch (player's own gravity; zones that force a direction take priority)
-    if (!locked && input.pressed("gravity") && this.has("gravity") && this.flipCooldown <= 0) {
+    // Evolution Pass 2: one flip per airtime — flipsLeft is spent here and
+    // refreshed by surface contact (finishStep grounded / ledge hang). Zone-
+    // and boss-forced gravity changes never spend it: they call
+    // onGravityChanged directly, not this input path.
+    if (!locked && input.pressed("gravity") && this.has("gravity")) {
       const forced = zone && (zone.type === "up" || zone.type === "down" || zone.type === "anomaly");
       if (forced) this.emit("flipDenied");
-      else {
+      else if (this.flipsLeft <= 0) this.emit("flipDenied");
+      else if (this.flipCooldown <= 0) {
+        this.flipsLeft = 0;
         this.gravDir *= -1;
         this.flipCooldown = PHYS.flipCooldown;
         const old = this.g;
@@ -305,6 +318,11 @@ export class Player {
       else accel = mx !== 0 ? PHYS.airAccel : PHYS.airDecel; // air control + air resistance
       // Keep momentum above max speed in the air (from dashes/wall jumps), bleeding it off slowly.
       if (!this.grounded && Math.abs(this.vx) > max && sign(mx) === sign(this.vx)) accel = PHYS.airDecel;
+      // Skid: reversing hard against ground momentum (visual/audio juice only).
+      if (this.grounded && mx !== 0 && sign(mx) !== sign(this.vx) && Math.abs(this.vx) > 120 && this.skidTimer <= 0) {
+        this.skidTimer = 0.14;
+        this.emit("skid");
+      }
       this.vx = approach(this.vx, target, accel * dt);
       if (mx !== 0 && this.wallLock <= 0) this.facing = mx;
     }
@@ -343,6 +361,7 @@ export class Player {
           this.grounded = false;
           this.jumpCut = true;
           this.platform = null;
+          this.squash = 1.16;
           this.emit("jump");
         }
       } else if (this.wallDir !== 0 && this.has("wall")) {
@@ -353,6 +372,7 @@ export class Player {
         this.wallRunTimer = 0;
         this.jumpBuffer = 0;
         this.jumpCut = true;
+        this.squash = 1.16;
         if (this.has("doubleJump")) this.jumpsLeft = 1;
         this.emit("wallJump", { dir: -this.wallDir });
       } else if (this.jumpsLeft > 0 && this.has("doubleJump")) {
@@ -361,6 +381,7 @@ export class Player {
         this.jumpBuffer = 0;
         this.jumpCut = true;
         this.wallRunTimer = 0;
+        this.squash = 1.16;
         this.emit("doubleJump");
       }
     }
@@ -372,10 +393,25 @@ export class Player {
     }
     if (this.vy * g >= 0) this.jumpCut = false;
 
-    // ---- gravity
+    // ---- gravity (Evolution Pass 1: asymmetric curve)
+    // The apex band is a SPEED band: whenever |vy| < apexBand (jump apex,
+    // turn-arounds, the first beat of a ledge walk-off) gravity is halved —
+    // that float is what makes ledge grabs and apex control feel right.
+    // Above the band, rising keeps base gravity and falling is heavier so
+    // committed descents snap. Holding DOWN once clearly falling fast-falls.
     if (this.wallRunTimer <= 0) {
-      this.vy += PHYS.gravity * g * dt;
-      const maxFall = PHYS.maxFall;
+      const vyG = this.vy * g;
+      let mult = 1;
+      if (Math.abs(this.vy) < PHYS.apexBand) mult = PHYS.apexGravityMult;
+      else if (vyG > 0) mult = PHYS.fallGravityMult;
+      let maxFall = PHYS.maxFall;
+      this.fastFalling = false;
+      if (!this.grounded && vyG > 60 && input.held("down") && !this.wallSlide) {
+        mult = Math.max(mult, PHYS.fastFallMult);
+        maxFall = PHYS.fastFallMax;
+        this.fastFalling = true;
+      }
+      this.vy += PHYS.gravity * mult * g * dt;
       if (this.vy * g > maxFall) this.vy = maxFall * g;
     }
 
@@ -431,6 +467,10 @@ export class Player {
     this.vx = 0;
     this.vy = 0;
     this.jumpsLeft = this.has("doubleJump") ? 1 : 0;
+    // A ledge hang is surface contact: it refreshes the flip budget too,
+    // exactly like the double jump above (Evolution Pass 2).
+    if (this.flipsLeft <= 0) this.emit("flipReady");
+    this.flipsLeft = 1;
     this.wallRunUsed = false;
     if (this.jumpBuffer > 0 || input.pressed("up")) {
       // Climb onto the ledge.
@@ -520,7 +560,9 @@ export class Player {
     this.hanging = false;
     this.wallRunTimer = 0;
     this.coyote = 0;
-    this.vy *= 0.35;
+    // Evolution Pass 2: flips preserve most of vy (PHYS.flipMomentum,
+    // tuned from the old 0.35) — a fast fall flipped becomes a fast rise.
+    this.vy *= PHYS.flipMomentum;
     if (this.sliding) this.endSlide(world, true);
     if (this.has("doubleJump")) this.jumpsLeft = 1;
     this.emit("gravity", { g: this.g, from: oldG });
@@ -574,6 +616,10 @@ export class Player {
       if (this.vy * g > 0) this.vy = 0;
       this.coyote = PHYS.coyoteTime;
       this.jumpsLeft = this.has("doubleJump") ? 1 : 0;
+      // Surface contact refreshes the flip budget (Evolution Pass 2);
+      // "flipReady" fires once, on the step the spent flip comes back.
+      if (this.flipsLeft <= 0) this.emit("flipReady");
+      this.flipsLeft = 1;
       this.wallRunUsed = false;
       this.wallRunTimer = 0;
       this.platform = solidBelow(this, world, g);
@@ -587,6 +633,7 @@ export class Player {
         const impact = Math.abs(prevVy);
         if (this.airTime > 0.12) {
           this.landTimer = impact > 260 ? 0.16 : 0.09;
+          this.squash = impact > 260 ? 0.74 : 0.86;
           this.emit("land", { impact });
         }
       }

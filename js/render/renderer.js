@@ -547,7 +547,7 @@ export class Renderer {
     }
     if (p.iframes > 0 && !p.dead && Math.floor(time * 16) % 2) return;
     const img = this.playerFrame(p.anim, p.animTime);
-    this.drawPlayerImg(g, img, p.x, p.y, p.w, p.h, p.facing, p.g, p.anim, p.animTime, p);
+    this.drawPlayerImg(g, img, p.x, p.y, p.w, p.h, p.facing, p.g, p.anim, p.animTime, p, p.squash ?? 1);
     // melee slash arc
     if (p.meleeTimer > 0) {
       const k = 1 - p.meleeTimer / 0.16;
@@ -565,12 +565,16 @@ export class Renderer {
     }
   }
 
-  drawPlayerImg(g, img, x, y, w, h, facing, gdir, anim, animTime, p) {
+  drawPlayerImg(g, img, x, y, w, h, facing, gdir, anim, animTime, p, squash = 1) {
     g.save();
     const cx = Math.round(x + w / 2);
     const feet = Math.round(gdir > 0 ? y + h : y);
     g.translate(cx, feet);
     if (gdir < 0) g.scale(1, -1);
+    // Squash & stretch (Evolution Pass 1): scale about the feet, widening
+    // inversely so the sprite roughly keeps its volume. Trail ghosts call
+    // with the default 1 and stay unstretched.
+    if (squash !== 1) g.scale(1 / Math.sqrt(squash), squash);
     if (anim === "doubleJump") {
       g.translate(0, -11);
       g.rotate(facing * Math.min(1, animTime / 0.32) * Math.PI * 2);

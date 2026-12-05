@@ -427,6 +427,12 @@ export class GameScene {
           this.sfx("gravity");
           this.particles.burst(p.cx, p.cy, 14, { colors: ["#a07cff", "#5ff"], speed: 100, life: 0.35 });
           break;
+        case "flipReady":
+          // Evolution Pass 2 cue: the spent air-flip is back — a soft blip
+          // plus a small ring at the feet so the recharge reads at a glance.
+          this.sfx("flipReady");
+          this.particles.burst(p.cx, p.g > 0 ? p.y + p.h : p.y, 6, { colors: ["#a07cff", "#5ff"], speed: 55, life: 0.25 });
+          break;
         case "flipDenied":
           this.sfx("deny");
           break;
@@ -453,6 +459,9 @@ export class GameScene {
         case "slide":
           this.sfx("slide");
           this.dust(p.cx, p.g > 0 ? p.y + p.h : p.y, 4);
+          break;
+        case "skid":
+          this.dust(p.cx - p.facing * 4, p.g > 0 ? p.y + p.h : p.y, 4);
           break;
         case "wallRun":
           this.sfx("wallRun");
@@ -522,11 +531,11 @@ export class GameScene {
       if (e.dead) continue;
       if (melee && !p.meleeHits.has(e) && overlaps(melee, e)) {
         p.meleeHits.add(e);
-        if (e.hurt(1, p.cx, this)) this.hitStop();
+        if (e.hurt(1, p.cx, this)) this.hitStop(e.dead);
       }
       if (p.dashing && !p.dashHits.has(e) && overlaps(p, e)) {
         p.dashHits.add(e);
-        e.hurt(2, p.cx, this, 1.4);
+        if (e.hurt(2, p.cx, this, 1.4) && e.dead) this.hitStop(true);
       } else if (!p.dead && !e.dead && overlaps(p, e) && e.contactDamage) {
         this.damagePlayer(e.contactDamage, e.cx);
       }
@@ -574,7 +583,7 @@ export class GameScene {
       } else {
         for (const e of this.enemies) {
           if (!e.dead && overlaps(pr, e)) {
-            e.hurt(pr.dmg, pr.x, this, 0.6);
+            if (e.hurt(pr.dmg, pr.x, this, 0.6) && e.dead) this.hitStop(true);
             pr.active = false;
             break;
           }
@@ -615,9 +624,13 @@ export class GameScene {
     return false;
   }
 
-  hitStop() {
-    // tiny freeze-frame on solid hits for impact
-    if (this.slowTimer <= 0) this.slowMotion(0.15, 0.045);
+  hitStop(kill = false) {
+    // tiny freeze-frame on solid hits for impact; kills punch harder
+    // (Evolution Pass 1: dash and shot kills now hitstop too, not just melee)
+    if (this.slowTimer <= 0) {
+      if (kill) this.slowMotion(0.1, 0.06);
+      else this.slowMotion(0.15, 0.045);
+    }
   }
 
   tileHazards() {
@@ -680,6 +693,9 @@ export class GameScene {
   trackSafeGround() {
     const p = this.player;
     if (!p.grounded || p.dead || p.platform || p.zeroG) return;
+    // Never record the map's exterior shell as safe ground: outOfBounds
+    // warps the player here, and a "safe" spot out there would loop.
+    if (this.onExteriorFace()) return;
     const g = p.g;
     const fy = g > 0 ? Math.floor((p.y + p.h + 1) / TILE) : Math.floor((p.y - 1) / TILE);
     const a = this.map.get(Math.floor(p.x / TILE), fy);
@@ -698,11 +714,30 @@ export class GameScene {
     this.safe = { x: p.x, y: p.y, g };
   }
 
+  /**
+   * Evolution Pass 2: true when the player is standing on an EXTERIOR face
+   * of the map shell — hanging under the bottom row's slab (gravity up,
+   * feet plane at the map's bottom edge) or standing on top of the top row
+   * from outside the map. No in-map position can satisfy either condition:
+   * support faces sit on tile boundaries, and the only faces at the map's
+   * outer edges are these two.
+   */
+  onExteriorFace() {
+    const p = this.player;
+    if (!p.grounded) return false;
+    const H = this.map.h * TILE;
+    return (p.g < 0 && p.y >= H - 1) || (p.g > 0 && p.y + p.h <= 1);
+  }
+
   outOfBounds() {
     const p = this.player;
     if (p.dead || this.phase !== "play") return;
     const H = this.map.h * TILE;
-    if (p.y > H + 40 || p.y + p.h < -60) {
+    // Leaving the world is out of bounds regardless of gravity direction:
+    // the margin checks catch bodies fully past an edge, and the exterior-
+    // face check catches walking the map's outer shell (the under-slab
+    // walk a flipped player could previously live on forever).
+    if (p.y > H + 40 || p.y + p.h < -60 || this.onExteriorFace()) {
       this.sfx("fall");
       this.hazardReturn("fall");
     }
