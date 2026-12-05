@@ -195,7 +195,7 @@ export function settingsScreen(game, from = "main") {
           h("span", {})
         )
       ),
-      h("div", { class: "small" }, "Graphics: HIGH adds scanlines, distortion and weather; LOW halves particles."),
+      h("div", { class: "small" }, "Graphics: HIGH adds scanlines, distortion and weather; LOW halves particles. If the frame rate drops, quality steps down automatically — picking a setting yourself turns that off."),
       from === "pause" ? null : h("button", { class: "danger", onclick: () => confirmBox.classList.remove("hidden") }, "RESET PROGRESS"),
       confirmBox,
       h("div", { class: "menu row" }, h("button", { onclick: back }, "BACK"))
@@ -349,6 +349,10 @@ export function resultsScreen(game, r) {
 
 export function gameOverScreen(game, data) {
   const qualifies = game.save.qualifies(data.score);
+  // Read the pre-run best now, before anything on this screen can update it:
+  // "NEW HIGH SCORE" is only honest when this run actually beat it. Making
+  // the top-10 board (qualifies) is a weaker claim and gets its own label.
+  const newHigh = game.save.isNewHighScore(data.score);
   const boardWrap = h("div", { class: "panel" }, leaderboard(game.save.data.endless.leaderboard));
   let submitted = false;
   const name = h("input", { class: "name", maxlength: 8, value: game.lastName || "KAI", "aria-label": "Your name" });
@@ -362,7 +366,20 @@ export function gameOverScreen(game, data) {
     entry.classList.add("hidden");
     game.audio.play("uiSelect");
   };
-  const entry = h("div", { class: qualifies ? "" : "hidden" }, h("div", { class: "small", style: { color: "#ffcc33" } }, "NEW HIGH SCORE — ENTER YOUR NAME"), name, " ", h("button", { onclick: submit }, "SAVE"));
+  // What SAVE actually does was unclear (play-test feedback): submit() is
+  // the only call that puts this run on the board, but RUN AGAIN / MENU /
+  // Back all auto-submit on the way out — so the form's real choice is just
+  // the name the run is saved under. The note under the heading says so,
+  // and the button is labelled for what it saves.
+  const entry = h(
+    "div",
+    { class: qualifies ? "" : "hidden" },
+    h("div", { class: "small", style: { color: "#ffcc33" } }, newHigh ? "NEW HIGH SCORE — ENTER YOUR NAME" : "TOP 10 SCORE — ENTER YOUR NAME"),
+    h("div", { class: "small" }, "YOUR SCORE IS SAVED WHEN YOU LEAVE THIS SCREEN — THIS BOX ONLY SETS THE NAME ON THE BOARD."),
+    name,
+    " ",
+    h("button", { onclick: submit }, "SAVE NAME")
+  );
   name.addEventListener("keydown", (e) => {
     e.stopPropagation();
     if (e.key === "Enter") submit();

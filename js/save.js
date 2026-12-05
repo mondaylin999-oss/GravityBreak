@@ -190,4 +190,9 @@ export class SaveManager {
     const L = this.data.endless.leaderboard;
     return score > 0 && (L.length < 10 || score > L[L.length - 1].score);
   }
+
+  /** True only when `score` beats the best Endless score saved before this run. */
+  isNewHighScore(score) {
+    return score > 0 && score > this.data.endless.bestScore;
+  }
 }

@@ -1,8 +1,10 @@
 import { FIXED_DT, VIEW_W, VIEW_H } from "./config.js";
+import { AdaptiveQuality } from "./engine/quality.js";
 import { GameScene } from "./game/scene.js";
 import { Renderer } from "./render/renderer.js";
 import { AudioSystem } from "./audio/audio.js";
 import { Input, keyLabel } from "./input/input.js";
+import { TouchPressTracker } from "./input/touchButtons.js";
 import { SaveManager } from "./save.js";
 import { getLevel, nextLevelId, WORLDS, levelsOfWorld } from "./levels/levelManager.js";
 import * as Screens from "./ui/screens.js";
@@ -17,13 +19,17 @@ import { LEVELS } from "./levels/levelManager.js";
 
 const ABILITY_TEXT = {
   doubleJump: ["DOUBLE JUMP", "PRESS JUMP AGAIN IN MID-AIR"],
-  dash: ["DASH", "PRESS F TO DASH - BREAKS CRATES, PASSES ENEMIES"],
+  dash: ["DASH", "PRESS F TO DASH - FAST BURST ON GROUND OR IN AIR"],
   gravity: ["GRAVITY SWITCH", "PRESS G TO REVERSE GRAVITY"],
   shot: ["ENERGY SHOT", "PRESS K TO FIRE - COSTS ENERGY"],
   grapple: ["GRAPPLE", "PRESS E NEAR A GLOWING ANCHOR"],
 };
 
 const MUSIC_FOR_WORLD = { 1: "city", 2: "lab", 3: "collapse", 4: "inferno", 5: "core" };
+
+// Particle spawn multiplier while reduced-flash effects are in force
+// (Fix Pass 10): bursts still read, but at a quarter of their size.
+const REDUCED_FX_PARTICLE_SCALE = 0.25;
 
 class Game {
   constructor() {
@@ -44,7 +50,26 @@ class Game {
     this.menuCam = 0;
     this.menuTheme = 1;
     this.dialog = null;
+    this.seenIntros = new Set(); // level ids whose intro cutscene has played this session
     this.fps = { frames: 0, time: 0, value: 60 };
+    // Adaptive quality: steps the effective graphics level down/up with
+    // sustained FPS, never above the saved setting. `lastUserGraphics`
+    // tracks the saved value so applySettings() can tell an explicit
+    // Settings change (which disables adaptation for the session) apart
+    // from the boot-time / unrelated-settings calls.
+    this.adaptive = new AdaptiveQuality(this.save.data.settings.graphics);
+    this.lastUserGraphics = this.save.data.settings.graphics;
+    // Reduced motion: if the OS asks for it, screen shake defaults OFF
+    // until the player picks a shake setting themselves in Settings.
+    // `lastUserShake` mirrors the adaptive-quality pattern above: a
+    // change to the saved value seen by applySettings() is an explicit
+    // choice and is always respected (see effectiveShake()).
+    this.reducedMotion = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    this.lastUserShake = this.save.data.settings.screenShake;
+    this.shakeChosen = false;
+    // Graphics-quality particle multiplier; applyEffects() combines it
+    // with the reduced-flash multiplier (Fix Pass 10).
+    this.particleScale = 1;
     // Debug/QA handle (window.__gb) is opt-in via ?debug only — it must not
     // be exposed on the production site, where it would allow save tampering.
     this.debug = new URLSearchParams(window.location.search).has("debug");
@@ -91,21 +116,83 @@ class Game {
     setTimeout(() => this.state !== "playing" && this.currentScreenName === "settings" && this.show("settings", this.screenFrom), 150);
   }
 
+  /**
+   * Screen shake actually in force. With an OS reduced-motion
+   * preference, shake defaults OFF; an explicit Settings choice (ON or
+   * OFF) is always respected. The saved setting itself is never
+   * rewritten, so turning reduced motion off at OS level restores it.
+   */
+  effectiveShake() {
+    if (this.shakeChosen || !this.reducedMotion) return this.save.data.settings.screenShake;
+    return false;
+  }
+
+  /**
+   * Canvas effects actually in force (Fix Pass 10 — completes the
+   * Pass 7 reduced-motion coverage, which handled CSS animation and
+   * screen shake but not the canvas effects). The decision is the
+   * shake decision: the Settings shake control is the effects switch
+   * the game has, so an explicit choice there (ON or OFF) is respected
+   * over the OS preference, and with no explicit choice an OS
+   * reduced-motion preference turns the heavy effects down. When this
+   * is false the renderer skips the gravity distortion, damps its
+   * full-screen flashes/strobes, and particle bursts spawn at
+   * REDUCED_FX_PARTICLE_SCALE. Small, information-bearing telegraphs
+   * (electric-tile warning flicker, player i-frame blink, anomaly
+   * warning) are NOT damped — removing them would remove gameplay
+   * information, not just decoration.
+   */
+  effectiveEffects() {
+    return this.effectiveShake();
+  }
+
+  /** Push the effective-effects decision to the renderer and scene. */
+  applyEffects() {
+    const fx = this.effectiveEffects();
+    this.renderer.reducedFx = !fx;
+    if (this.scene) this.scene.particles.scale = this.particleScale * (fx ? 1 : REDUCED_FX_PARTICLE_SCALE);
+  }
+
+  /** Apply an effective graphics quality (renderer tier + particle scale). */
+  applyGraphicsQuality(q) {
+    this.renderer.setQuality(q);
+    this.particleScale = q === "low" ? 0.5 : q === "medium" ? 0.8 : 1;
+    this.applyEffects();
+  }
+
   applySettings() {
     const S = this.save.data.settings;
     this.audio.applySettings({ master: S.master, music: S.music, sfx: S.sfx, muted: S.muted });
-    this.renderer.setQuality(S.graphics);
-    if (this.scene) {
-      this.scene.settings.screenShake = S.screenShake;
-      this.scene.particles.scale = S.graphics === "low" ? 0.5 : S.graphics === "medium" ? 0.8 : 1;
+    // An explicit graphics change in Settings is a manual choice: it
+    // becomes the effective quality and disables auto-adjustment for the
+    // rest of the session. Other applySettings() calls (boot, volume, …)
+    // leave adaptation alone and apply its current level.
+    if (S.graphics !== this.lastUserGraphics) {
+      this.lastUserGraphics = S.graphics;
+      this.adaptive.setUserQuality(S.graphics);
     }
+    this.applyGraphicsQuality(this.adaptive.level);
+    // An explicit shake change in Settings (the seg control is the only
+    // writer of that setting) opts out of the reduced-motion default.
+    if (S.screenShake !== this.lastUserShake) {
+      this.lastUserShake = S.screenShake;
+      this.shakeChosen = true;
+    }
+    if (this.scene) this.scene.settings.screenShake = this.effectiveShake();
+    // The shake choice above is also the effects override, so re-push
+    // the effects decision after it has been updated.
+    this.applyEffects();
     this.updateTouchVisibility();
   }
 
   updateTouchVisibility() {
     const S = this.save.data.settings;
     const want = S.touch === "on" || (S.touch === "auto" && this.isTouch);
-    this.touchEl.classList.toggle("hidden", !(want && this.state === "playing"));
+    const visible = want && this.state === "playing";
+    this.touchEl.classList.toggle("hidden", !visible);
+    // The renderer moves its bottom HUD text clear of the buttons while
+    // they are on screen (see Renderer.drawHud).
+    this.renderer.touchHud = visible;
   }
 
   rebind(action, slot, code) {
@@ -128,10 +215,17 @@ class Game {
       }
       if (this.input.captureNext) return;
       if (this.state === "dialog") {
-        if (["Space", "Enter", "NumpadEnter", "KeyJ"].includes(e.code)) {
+        // Dialogue advance follows the player's bindings (AUDIT B10):
+        // any key bound to Jump advances, so remapping Jump moves the
+        // dialogue key with it. There is no dedicated confirm binding in
+        // the remap system, so Enter / NumpadEnter stay as a universal
+        // fallback. Final dialogue key set: <Jump bindings> + Enter +
+        // NumpadEnter to advance, Escape to skip, click/tap also advance.
+        if (e.code === "Escape") this.endDialog();
+        else if (e.code === "Enter" || e.code === "NumpadEnter" || (this.input.bindings.jump || []).includes(e.code)) {
           e.preventDefault();
           this.advanceDialog();
-        } else if (e.code === "Escape") this.endDialog();
+        }
         return;
       }
       if (this.state === "menu" || this.state === "paused" || this.state === "results") this.menuKey(e);
@@ -198,28 +292,50 @@ class Game {
   }
 
   setupTouch() {
-    for (const b of this.touchEl.querySelectorAll("button[data-act]")) {
-      const act = b.dataset.act;
-      const on = (e) => {
+    const buttons = new Map();
+    for (const b of this.touchEl.querySelectorAll("button[data-act]")) buttons.set(b.dataset.act, b);
+    // Presses are tracked by pointer id (AUDIT B8): a press stays bound to
+    // its button until that same pointer is released, so a thumb sliding
+    // off the button's edge no longer drops the input, and two thumbs on
+    // two buttons never interfere. The tracker drives both the "on"
+    // highlight and Input's touch set, only on real on/off transitions.
+    this.touchPresses = new TouchPressTracker((act, on) => {
+      const b = buttons.get(act);
+      if (b) b.classList.toggle("on", on);
+      this.input.setTouch(act, on);
+    });
+    for (const [act, b] of buttons) {
+      b.addEventListener("pointerdown", (e) => {
         e.preventDefault();
         this.audio.unlock();
         if (act === "pause") {
           if (this.state === "playing") this.pause();
           return;
         }
-        b.classList.add("on");
-        this.input.setTouch(act, true);
-      };
-      const off = (e) => {
+        // Capture this pointer to the button: pointerup/pointercancel for
+        // it are delivered here even when the thumb has slid off-element.
+        // There is deliberately no pointerleave handler anymore — leaving
+        // the element must not end a captured press.
+        try {
+          b.setPointerCapture(e.pointerId);
+        } catch {
+          /* older browsers: fall back to plain up/cancel on the button */
+        }
+        this.touchPresses.press(act, e.pointerId);
+      });
+      const release = (e) => {
         e.preventDefault();
-        b.classList.remove("on");
-        this.input.setTouch(act, false);
+        this.touchPresses.release(act, e.pointerId);
       };
-      b.addEventListener("pointerdown", on);
-      b.addEventListener("pointerup", off);
-      b.addEventListener("pointercancel", off);
-      b.addEventListener("pointerleave", off);
+      b.addEventListener("pointerup", release);
+      b.addEventListener("pointercancel", release);
+      // Fires after pointerup, and on its own if capture is ever lost
+      // early; the tracker ignores it once the press is already released.
+      b.addEventListener("lostpointercapture", release);
     }
+    // Window blur runs Input.clear(), which drops held touch actions;
+    // release the tracker too so no button stays lit or stuck afterwards.
+    window.addEventListener("blur", () => this.touchPresses.releaseAll());
   }
 
   /* ------------------------------------------------------------------ screens */
@@ -392,7 +508,7 @@ class Game {
     const def = getLevel(id);
     this.levelId = id;
     this.nextLevelId = nextLevelId(id);
-    this.scene = new GameScene({ levelId: id, settings: { screenShake: this.save.data.settings.screenShake }, knownChips: this.save.data.progress.chips });
+    this.scene = new GameScene({ levelId: id, settings: { screenShake: this.effectiveShake() }, knownChips: this.save.data.progress.chips });
     this.applySettings();
     this.hideScreens();
     this.audio.playMusic(def.boss ? "boss" : MUSIC_FOR_WORLD[def.world]);
@@ -402,12 +518,19 @@ class Game {
     this.renderer.showBanner(first ? `WORLD ${w.id}: ${w.name}` : def.name, first ? `${def.id} ${def.name}` : `${def.id} · ${w.name}`, 3);
     this.save.data.progress.lastLevel = id;
     this.save.save();
-    this.startDialog(def.intro || [], () => this.beginPlay());
+    // Re-entering a level whose intro already played this session (Restart
+    // Level, Retry, replaying from the map) skips the cutscene and goes
+    // straight to play. First entry still shows it; ESC-skip is unchanged.
+    if (this.seenIntros.has(id)) this.beginPlay();
+    else {
+      this.seenIntros.add(id);
+      this.startDialog(def.intro || [], () => this.beginPlay());
+    }
   }
 
   startEndless() {
     this.levelId = null;
-    this.scene = new GameScene({ mode: "endless", seed: (Math.random() * 2 ** 32) >>> 0, settings: { screenShake: this.save.data.settings.screenShake } });
+    this.scene = new GameScene({ mode: "endless", seed: (Math.random() * 2 ** 32) >>> 0, settings: { screenShake: this.effectiveShake() } });
     this.applySettings();
     this.hideScreens();
     this.audio.playMusic("endless");
@@ -456,6 +579,10 @@ class Game {
     }
     this.state = "dialog";
     this.dialog = { lines, i: 0, shown: 0, done, t: 0 };
+    // The hint names the player's actual Jump key (see the dialogue key
+    // handling in setupKeys), falling back to the default label.
+    const jumpKey = keyLabel((this.input.bindings.jump || [])[0]);
+    this.dialogEl.querySelector(".hint").textContent = `${jumpKey} / ENTER / TAP to continue · ESC to skip`;
     this.dialogEl.classList.remove("hidden");
     this.updateTouchVisibility();
     this.renderDialog();
@@ -558,8 +685,12 @@ class Game {
     this.fps.time += dt;
     if (this.fps.time >= 1) {
       this.fps.value = this.fps.frames / this.fps.time;
+      // Feed the completed measurement window to adaptive quality; a
+      // returned level means it stepped, so apply it right away.
+      const adjusted = this.adaptive.sample(this.fps.value, this.fps.time);
       this.fps.frames = 0;
       this.fps.time = 0;
+      if (adjusted) this.applyGraphicsQuality(adjusted);
     }
 
     if (this.state === "playing" && this.scene) {
@@ -603,6 +734,17 @@ class Game {
       this.menuTheme = (this.menuTheme % 5) + 1;
     }
   }
+}
+
+// Offline support (Fix Pass 14): register the service worker so the
+// installed game keeps working with no network connection. Strictly
+// best-effort — unsupported browsers, file:// pages and private-mode
+// failures must never affect startup, so registration is feature-guarded
+// and every failure is swallowed silently.
+if ("serviceWorker" in navigator && /^https?:$/.test(window.location.protocol)) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+  });
 }
 
 window.addEventListener("DOMContentLoaded", () => {

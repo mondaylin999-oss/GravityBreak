@@ -16,7 +16,7 @@ const L1_A = room(`
 ..............................
 ..............................
 .............o.o..............
-.P.T......o.......o...........
+.P.T...T..o.......o...........
 #########...#######...########
 #########...#######...########
 #########...#######...########
@@ -158,6 +158,7 @@ export const LEVEL_1_1 = {
   terminals: [
     "ECHO: You're awake. Good. Move with A/D or the arrow keys. SPACE to jump — hold it longer to jump higher.",
     "ECHO: That gap is wide. Hold SHIFT to sprint before you jump.",
+    "ECHO: The roof breaks right here. Hold SHIFT to sprint, then press SPACE at the very edge — a sprint jump clears wide gaps like this one.",
     "ECHO: Walls are your friends. Jump into a wall, then press SPACE again to kick off it. Hold toward a wall to slide down slowly.",
     "ECHO: Vent ahead. Sprint, then press S to slide underneath.",
     "ECHO: Security drones. Press J to strike. Your strike also smashes weak crates.",
@@ -346,7 +347,7 @@ export const LEVEL_1_3 = {
     { who: "ECHO", text: "Jump its shockwaves, slide under its laser, and strike when it vents heat — the reactor glows while it's exposed." },
   ],
   outro: [
-    { who: "ECHO", text: "Mech down. I pulled a dash routine from its servos — press F to dash. It even breaks things." },
+    { who: "ECHO", text: "Mech down. I pulled a dash routine from its servos — press F to dash: a short burst the way you're facing, on the ground or in mid-air, even from a standstill. Nothing can hurt you mid-dash, and it even breaks things." },
     { who: "KAI", text: "Where did they take the gravity engine?" },
     { who: "ECHO", text: "NOVA's laboratory. Below the city. That's where all of this started." },
   ],

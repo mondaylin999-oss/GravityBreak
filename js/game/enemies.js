@@ -12,7 +12,7 @@ import { approach, sign } from "../engine/math.js";
  */
 
 class Enemy {
-  constructor(x, y, w, h, hp) {
+  constructor(x, y, w, h, hp, rng = null) {
     this.x = x;
     this.y = y;
     this.w = w;
@@ -25,7 +25,10 @@ class Enemy {
     this.dead = false;
     this.flash = 0;
     this.stun = 0;
-    this.t = Math.random() * 10;
+    // Phase offset: t drives hover/patrol motion, so it is gameplay-affecting
+    // and comes from the scene's seeded stream when one is passed (Fix Pass 6,
+    // AUDIT B5); standalone construction falls back to Math.random.
+    this.t = (rng ? rng.next() : Math.random()) * 10;
     this.state = "idle";
     this.stateTime = 0;
     this.contactDamage = 1;
@@ -91,8 +94,8 @@ class Enemy {
 }
 
 export class Drone extends Enemy {
-  constructor(x, y) {
-    super(x + 2, y + 2, 12, 10, 2);
+  constructor(x, y, rng = null) {
+    super(x + 2, y + 2, 12, 10, 2, rng);
     this.homeX = this.x;
     this.homeY = this.y;
     this.score = 40;
@@ -151,8 +154,8 @@ export class Drone extends Enemy {
 }
 
 export class Soldier extends Enemy {
-  constructor(x, y) {
-    super(x + 2, y - 8, 12, 24, 3);
+  constructor(x, y, rng = null) {
+    super(x + 2, y - 8, 12, 24, 3, rng);
     this.score = 60;
     this.aimDir = -1;
   }
@@ -198,8 +201,8 @@ export class Soldier extends Enemy {
 }
 
 export class Hunter extends Enemy {
-  constructor(x, y) {
-    super(x + 1, y - 2, 14, 18, 4);
+  constructor(x, y, rng = null) {
+    super(x + 1, y - 2, 14, 18, 4, rng);
     this.score = 80;
     this.contactDamage = 1;
   }
@@ -250,8 +253,8 @@ export class Hunter extends Enemy {
 }
 
 export class Guardian extends Enemy {
-  constructor(x, y) {
-    super(x, y - 8, 16, 22, 6);
+  constructor(x, y, rng = null) {
+    super(x, y - 8, 16, 22, 6, rng);
     this.homeX = this.x;
     this.homeY = this.y;
     this.score = 120;
@@ -293,16 +296,16 @@ export class Guardian extends Enemy {
   }
 }
 
-export function createEnemy(type, x, y) {
+export function createEnemy(type, x, y, rng = null) {
   switch (type) {
     case "drone":
-      return new Drone(x, y);
+      return new Drone(x, y, rng);
     case "soldier":
-      return new Soldier(x, y);
+      return new Soldier(x, y, rng);
     case "hunter":
-      return new Hunter(x, y);
+      return new Hunter(x, y, rng);
     case "guardian":
-      return new Guardian(x, y);
+      return new Guardian(x, y, rng);
   }
   throw new Error(`unknown enemy ${type}`);
 }

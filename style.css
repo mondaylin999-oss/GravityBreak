@@ -99,8 +99,32 @@ body {
 
 .title .flip {
   display: inline-block;
-  transform: scaleY(-1);
   color: var(--cyan);
+  /* One-shot glitch on load: "BREAK" flips/scrambles for under a second, then
+     settles upright and stays readable. This used to be a permanent
+     scaleY(-1), which left the logo garbled (mirror glyphs) in every view. */
+  animation: title-settle 0.9s steps(1) 1 both;
+}
+
+@keyframes title-settle {
+  0% {
+    transform: scaleY(-1) translateX(0);
+  }
+  18% {
+    transform: scaleY(-1) translateX(2px);
+  }
+  36% {
+    transform: scaleY(1) translateX(-2px) skewX(-8deg);
+  }
+  54% {
+    transform: scaleY(-1) translateX(1px);
+  }
+  72% {
+    transform: scaleY(1) translateX(0) skewX(4deg);
+  }
+  100% {
+    transform: scaleY(1) translateX(0) skewX(0);
+  }
 }
 
 .subtitle {
@@ -607,4 +631,47 @@ input.name {
   right: 0;
   text-align: center;
   font-size: 7px;
+}
+
+/* ------------------------------------------------------- portrait hint */
+/* Hidden everywhere by default; the media query below is the only place
+   it can appear, so landscape and desktop never see it. */
+#rotate-hint {
+  display: none;
+}
+
+@media (orientation: portrait) and (pointer: coarse) and (max-width: 700px) {
+  #rotate-hint {
+    display: block;
+    position: absolute;
+    top: 6px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 6;
+    pointer-events: none;
+    white-space: nowrap;
+    font-size: 8px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    color: var(--cyan);
+    background: rgba(7, 4, 15, 0.85);
+    border: 1px solid var(--line);
+    padding: 3px 8px;
+    text-shadow: 0 0 6px rgba(85, 255, 255, 0.5);
+  }
+}
+
+/* --------------------------------------------------- reduced motion */
+/* CSS side of prefers-reduced-motion: no glitch settle, no blinking.
+   The canvas side (screen shake default) is handled in js/main.js —
+   see Game.effectiveShake(). Canvas distortion/particles are NOT
+   covered by this pass. */
+@media (prefers-reduced-motion: reduce) {
+  .title .flip {
+    animation: none;
+  }
+
+  .blink {
+    animation: none;
+  }
 }

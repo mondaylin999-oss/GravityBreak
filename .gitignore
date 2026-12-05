@@ -1,0 +1,10 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+
+# Dependencies (the game itself has none, but tools/tests run under Node)
+node_modules/
+
+# Logs
+*.log
+npm-debug.log*

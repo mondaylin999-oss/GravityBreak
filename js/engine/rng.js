@@ -13,6 +13,12 @@ export function createRng(seed = 1) {
     int: (min, max) => Math.floor(min + next() * (max - min + 1)),
     pick: (arr) => arr[Math.floor(next() * arr.length)],
     chance: (p) => next() < p,
+    // Snapshot/restore so a search can branch on a stream (Fix Pass 9: the pressure
+    // checker carries the debris RNG per search node, like any other hazard state).
+    getState: () => a,
+    setState: (s) => {
+      a = s >>> 0 || 1;
+    },
   };
 }
 

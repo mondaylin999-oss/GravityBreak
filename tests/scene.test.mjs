@@ -318,3 +318,20 @@ test("the gunship's rotor is audible while it is on screen", () => {
   for (let i = 0; i < 240; i++) { s.update(DT, input); input.endFrame(); s.sfxQueue.forEach((n) => heard.add(n)); s.sfxQueue.length = 0; }
   assert.ok(heard.has("rotor"));
 });
+
+test("endless collapse wall honours the opening grace period", () => {
+  const s = new GameScene({ mode: "endless", seed: 5 });
+  const input = makeInput();
+  const wall = s.hazards[0];
+  const x0 = wall.x;
+  // The wall starts well behind the spawn, not right on the player's heels.
+  assert.ok(s.player.x - x0 >= 200, `wall starts ${s.player.x - x0}px behind spawn`);
+  // Banner (2.5s) + ~2.5s more: the wall must not have advanced and an idle
+  // player who is still reading the card must still be alive.
+  run(s, input, 5);
+  assert.equal(wall.x, x0);
+  assert.ok(!s.player.dead);
+  // Once the grace period ends the wall advances (mid-run pressure unchanged).
+  run(s, input, 2);
+  assert.ok(wall.x > x0);
+});

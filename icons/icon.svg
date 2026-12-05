@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" shape-rendering="crispEdges" role="img" aria-label="GRAVITY BREAK — opposing gravity arrows">
+  <title>GRAVITY BREAK</title>
+  <rect width="64" height="64" fill="#07040f"/>
+  <rect x="2" y="2" width="60" height="60" fill="none" stroke="#2a1b4d" stroke-width="2"/>
+  <!-- gravity pulling down (cyan) -->
+  <rect x="15" y="10" width="10" height="22" fill="#55ffff"/>
+  <polygon points="9,32 31,32 20,46" fill="#55ffff"/>
+  <!-- gravity flipped up (magenta) -->
+  <rect x="39" y="32" width="10" height="22" fill="#ff4fd8"/>
+  <polygon points="33,32 55,32 44,18" fill="#ff4fd8"/>
+</svg>

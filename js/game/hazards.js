@@ -17,7 +17,7 @@ export class ChaseWall {
     this.delay = cfg.delay ?? 2;
     this.kind = cfg.kind || "drones";
     this.ramp = cfg.ramp || 0;
-    this.x = -80;
+    this.x = cfg.startX ?? -80;
     this.t = 0;
   }
   reset(scene) {
@@ -115,10 +115,17 @@ export class Helicopter {
 }
 
 export class Debris {
-  constructor(cfg) {
+  constructor(cfg, rng = null) {
     this.interval = cfg.interval || 2;
     this.timer = 1.5;
     this.items = [];
+    // Seeded gameplay RNG (Fix Pass 6, AUDIT B5): spawn timing, aim offset
+    // and initial spin decide where/when a chunk falls — gameplay-affecting,
+    // so they draw from the scene's per-attempt stream when one is passed.
+    this.rng = rng;
+  }
+  rand() {
+    return this.rng ? this.rng.next() : Math.random();
   }
   reset() {
     this.items = [];
@@ -129,15 +136,15 @@ export class Debris {
     const map = scene.map;
     this.timer -= dt;
     if (this.timer <= 0 && !p.dead) {
-      this.timer = this.interval * (0.7 + Math.random() * 0.6);
+      this.timer = this.interval * (0.7 + this.rand() * 0.6);
       // aim slightly ahead of the player's motion
-      const x = p.cx + p.vx * 0.9 + (Math.random() - 0.5) * 80;
+      const x = p.cx + p.vx * 0.9 + (this.rand() - 0.5) * 80;
       const tx = Math.floor(x / TILE);
       // find the landing surface below the camera top
       let ty = Math.max(0, Math.floor(scene.camera.y / TILE));
       while (ty < map.h && !map.isSolid(tx, ty)) ty++;
       const groundY = ty * TILE;
-      this.items.push({ x: x - 7, y: scene.camera.y - 30, w: 14, h: 14, vy: 0, warn: 0.8, groundY, spin: Math.random() * 6 });
+      this.items.push({ x: x - 7, y: scene.camera.y - 30, w: 14, h: 14, vy: 0, warn: 0.8, groundY, spin: this.rand() * 6 });
     }
     for (const d of this.items) {
       if (d.warn > 0) {
@@ -203,7 +210,7 @@ export function createHazards(def, scene) {
   const h = def.hazards || {};
   if (h.chase) out.push(new ChaseWall(h.chase));
   if (h.helicopter) out.push(new Helicopter(h.helicopter));
-  if (h.debris) out.push(new Debris(h.debris));
+  if (h.debris) out.push(new Debris(h.debris, scene && scene.rng));
   if (h.risingLava) out.push(new RisingLava(h.risingLava, scene));
   return out;
 }

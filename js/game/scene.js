@@ -9,6 +9,7 @@ import { ProjectilePool, ParticlePool } from "./pools.js";
 import { createEnemy } from "./enemies.js";
 import { createBoss } from "./bosses.js";
 import { createHazards, ChaseWall, electricState } from "./hazards.js";
+import { createRng } from "../engine/rng.js";
 
 /*
  * GameScene — all gameplay simulation for one story level or an Endless run.
@@ -17,6 +18,18 @@ import { createHazards, ChaseWall, electricState } from "./hazards.js";
  */
 
 const SPIKES = new Set([T.SPIKE_UP, T.SPIKE_DOWN, T.SPIKE_LEFT, T.SPIKE_RIGHT]);
+
+/**
+ * Remove elements failing `keep` by compacting the array in place (order
+ * preserved, no new array allocated). Used on per-step paths where a
+ * `.filter()` would allocate a fresh array every simulation step.
+ */
+export function compactInPlace(arr, keep) {
+  let w = 0;
+  for (let i = 0; i < arr.length; i++) if (keep(arr[i])) arr[w++] = arr[i];
+  arr.length = w;
+  return arr;
+}
 
 export function maxHpForLevel(id) {
   let hp = PLAYER.maxHp;
@@ -52,7 +65,28 @@ export class GameScene {
     this.boss = null;
     this.hazards = [];
     this.enemies = [];
-    if (this.mode === "endless") this.initEndless(opts.seed ?? (Date.now() & 0xffffffff));
+    // Scratch rect + bound callback for the tilemap occupancy check, reused
+    // every step so the 120 Hz loop allocates neither a closure nor a rect
+    // per call. The tilemap invokes the callback synchronously, and
+    // `overlaps` reads the rect immediately, so sharing one rect is safe.
+    this._tileRect = { x: 0, y: 0, w: TILE, h: TILE };
+    this._tileOccupied = (tx, ty) => {
+      const r = this._tileRect;
+      r.x = tx * TILE;
+      r.y = ty * TILE;
+      return overlaps(this.player, r);
+    };
+    // Per-attempt gameplay seed (Fix Pass 6, AUDIT B5): every level attempt
+    // gets a seed — random by default, or opts.seed for reproducible runs.
+    // The scene owns the seeded RNG stream and passes it to the boss,
+    // hazards and enemies, so gameplay-affecting randomness (missile
+    // placement, teleport picks, pillar picks, debris timing/position,
+    // enemy phase offsets) replays exactly from the same seed. The seed is
+    // readable for debugging via the ?debug handle (window.__gb.scene.seed).
+    // Purely cosmetic randomness (particles, screen shake) stays Math.random.
+    this.seed = (opts.seed ?? ((Math.random() * 2 ** 32) >>> 0)) >>> 0;
+    this.rng = createRng(this.seed);
+    if (this.mode === "endless") this.initEndless(this.seed);
     else this.initStory(opts.levelId || "1-1", opts);
     this.snapCamera();
   }
@@ -69,7 +103,7 @@ export class GameScene {
     this.maxHp = opts.maxHp || maxHpForLevel(id);
     this.respawn = { x: this.level.spawn.x, y: this.level.spawn.y, g: 1, index: -1 };
     this.spawnPlayer(abilities);
-    this.enemies = this.level.enemies.map((e) => createEnemy(e.type, e.x, e.y));
+    this.enemies = this.level.enemies.map((e) => createEnemy(e.type, e.x, e.y, this.rng));
     this.crystals = this.level.crystals.map((c) => ({ ...c, taken: false }));
     this.stats.crystalsTotal = this.crystals.length;
     this.chips = this.level.chips.map((c) => ({ ...c, taken: false, known: (opts.knownChips || []).includes(c.id) }));
@@ -94,7 +128,7 @@ export class GameScene {
     for (const m of this.movers) m.len = Math.hypot(m.ex, m.ey) || 1;
     if (def.boss) {
       const arena = { w: this.level.w * TILE, h: this.level.h * TILE, floorY: this.floorYOfArena() };
-      this.boss = createBoss(def.boss, arena);
+      this.boss = createBoss(def.boss, arena, this.rng);
       this.bossActive = false;
     }
     this.hazards = createHazards(def, this);
@@ -128,7 +162,12 @@ export class GameScene {
     this.endless = { distance: 0, best: 0, score: 0, multiplier: 1, cleanFrom: 0, chunks: 0 };
     for (let i = 0; i < 4; i++) this.appendChunk();
     this.spawnPlayer(ALL_ABILITIES);
-    this.hazards = [new ChaseWall({ speed: 62, delay: 4, ramp: 0.9, kind: "collapse" })];
+    // Grace period: the "OUTRUN THE COLLAPSE" banner is up for 2.5s while play
+    // is already live, so the wall stays put for the banner + ~3s (delay 5.5)
+    // and starts well behind the spawn (startX -220, ~239px back) instead of
+    // 99px back — a player still reading the card is no longer dead ~1s after
+    // it fades. Speed and ramp are unchanged, so mid-run pressure is as before.
+    this.hazards = [new ChaseWall({ speed: 62, delay: 5.5, ramp: 0.9, kind: "collapse", startX: -220 })];
     this.buildWorld();
   }
 
@@ -145,7 +184,7 @@ export class GameScene {
         const py = y * TILE;
         if (ch === "o") this.crystals.push({ tx: ox + x, ty: y, x: px + 4, y: py + 4, w: 8, h: 8, taken: false });
         else if (ch === "H") this.anchors.push({ tx: ox + x, ty: y, x: px + 8, y: py + 8 });
-        else if ("dsh".includes(ch)) this.enemies.push(createEnemy({ d: "drone", s: "soldier", h: "hunter" }[ch], px, py));
+        else if ("dsh".includes(ch)) this.enemies.push(createEnemy({ d: "drone", s: "soldier", h: "hunter" }[ch], px, py, this.rng));
       }
       cols.push(col);
     }
@@ -280,7 +319,7 @@ export class GameScene {
     if (this.phase === "play") this.stats.time += dt;
 
     const p = this.player;
-    this.map.update(sdt, (tx, ty) => overlaps(p, { x: tx * TILE, y: ty * TILE, w: TILE, h: TILE }));
+    this.map.update(sdt, this._tileOccupied);
     this.updateMovers(sdt);
     this.updateAnomaly(sdt);
 
@@ -305,7 +344,7 @@ export class GameScene {
     this.trackSafeGround();
     this.outOfBounds();
     if (this.endless) this.updateEndless();
-    this.enemies = this.enemies.filter((e) => !e.dead);
+    compactInPlace(this.enemies, (e) => !e.dead);
 
     if (p.dead && this.phase === "play") {
       this.phase = "dying";
@@ -772,7 +811,7 @@ export class GameScene {
     for (const h of this.hazards) h.reset(this);
     if (this.boss && !this.boss.defeated) {
       const arena = this.boss.arena;
-      this.boss = createBoss(this.def.boss, arena);
+      this.boss = createBoss(this.def.boss, arena, this.rng);
       this.message("toast", { text: "TRY AGAIN" });
     }
     this.sfx("respawn");
@@ -798,9 +837,9 @@ export class GameScene {
     if (dropBefore > this.map.originX + CHUNK_W) {
       this.map.dropColumnsBefore(dropBefore);
       const minX = dropBefore * TILE;
-      this.crystals = this.crystals.filter((c) => c.x > minX);
-      this.enemies = this.enemies.filter((e) => e.x > minX - 40);
-      this.anchors.splice(0, this.anchors.length, ...this.anchors.filter((a) => a.x > minX));
+      compactInPlace(this.crystals, (c) => c.x > minX);
+      compactInPlace(this.enemies, (e) => e.x > minX - 40);
+      compactInPlace(this.anchors, (a) => a.x > minX);
     }
   }
 

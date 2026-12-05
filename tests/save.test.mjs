@@ -87,3 +87,14 @@ test("storage that throws doesn't crash the save manager", () => {
   assert.deepEqual(s.data.progress.unlocked, ["1-1"]);
   assert.equal(s.save(), false);
 });
+
+test("isNewHighScore is true only when a run beats the previously saved best", () => {
+  const s = new SaveManager(mem());
+  assert.ok(s.isNewHighScore(100), "any positive score is a high on a fresh save");
+  s.addEndlessScore("KAI", 1135, 75);
+  assert.equal(s.data.endless.bestScore, 1135);
+  assert.ok(!s.isNewHighScore(780), "780 does not beat a saved best of 1135");
+  assert.ok(!s.isNewHighScore(1135), "equalling the best is not a new high");
+  assert.ok(s.isNewHighScore(1136));
+  assert.ok(!s.isNewHighScore(0));
+});

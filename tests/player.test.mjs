@@ -191,6 +191,21 @@ test("dash moves fast, respects cooldown", () => {
   assert.ok(p.dashTimer > 0, "dash available after cooldown");
 });
 
+test("dash works mid-air and holds height while dashing (as the in-game teaching states)", () => {
+  const w = worldFrom(FLOOR_ROOM);
+  const p = spawn(w);
+  p.y -= 48; // airborne, three tiles above the floor
+  p.vy = 60; // falling
+  const input = makeInput();
+  const x0 = p.x;
+  const y0 = p.y;
+  input.tap("dash");
+  step(p, input, w, PHYS.dashTime * 0.5);
+  assert.ok(p.dashTimer > 0, "dash is active mid-air");
+  assert.ok(p.x - x0 > 20, `dash bursts forward in the air: moved ${p.x - x0}`);
+  assert.ok(Math.abs(p.y - y0) <= 1, `dash holds height while active: dy=${p.y - y0}`);
+});
+
 test("gravity switch: player falls to the ceiling and walks on it", () => {
   const w = worldFrom(FLOOR_ROOM);
   const p = spawn(w);
@@ -272,7 +287,7 @@ test("grapple attaches to an anchor and swings with momentum", () => {
   assert.ok(p.grapple, "attached");
   const len = p.grapple.len;
   step(p, input, w, 0.5);
-  const d = Math.hypot(p.cx - 12 * TILE, p.cy - 3 * TILE);
+  const d = Math.hypot(p.cx - ANCHOR.x, p.cy - ANCHOR.y);
   assert.ok(d <= len + 2, "rope keeps distance");
   input.tap("jump");
   step(p, input, w, 1 / 120);
@@ -355,4 +370,148 @@ test("ledge grab works with reversed gravity", () => {
   input.tap("jump");
   step(p, input, w, 1 / 120);
   assert.ok(p.y >= 5 * TILE - 0.01, "standing on the underside");
+});
+
+// ---- wall-run (Pass 8: previously implemented but untested) ----
+
+/** Sprint-jump into the right-hand wall of FLOOR_ROOM; returns when the wall run starts. */
+function startWallRun() {
+  const w = worldFrom(FLOOR_ROOM);
+  const p = new Player(27 * TILE, 8 * TILE, ALL_ABILITIES);
+  step(p, makeInput(), w, 0.5);
+  const input = makeInput();
+  input.hold("right");
+  input.hold("sprint");
+  input.tap("jump"); // held, so no jump cut: the player rises along the wall
+  for (let i = 0; i < 120; i++) {
+    p.update(1 / 120, input, w);
+    input.endFrame();
+    if (p.wallRunTimer > 0) return { w, p, input };
+  }
+  return { w, p, input };
+}
+
+test("wall-run engages when sprinting into a wall while rising, and climbs at wallRunSpeed", () => {
+  const { p, input, w } = startWallRun();
+  assert.ok(p.wallRunTimer > 0, "wall run engaged");
+  assert.equal(p.wallRunUsed, true);
+  const y0 = p.y;
+  step(p, input, w, 0.2);
+  assert.ok(p.y < y0 - 25, `climbed the wall (${y0} -> ${p.y})`);
+  assert.equal(p.vy, -PHYS.wallRunSpeed, "ascent pinned to wallRunSpeed while running");
+});
+
+test("wall-run ends when the player stops pushing into the wall", () => {
+  const { p, input, w } = startWallRun();
+  assert.ok(p.wallRunTimer > 0, "wall run engaged");
+  input.release("right");
+  step(p, input, w, 0.05);
+  assert.equal(p.wallRunTimer, 0, "run cancelled without wall pressure");
+  step(p, input, w, 0.1);
+  assert.ok(p.vy > -100, `gravity resumed (vy=${p.vy})`);
+});
+
+test("wall-run is once per airtime: after it expires the player wall-slides instead", () => {
+  const { p, input, w } = startWallRun();
+  assert.ok(p.wallRunTimer > 0, "wall run engaged");
+  step(p, input, w, PHYS.wallRunTime + 0.05); // outlast the run, still holding into the wall
+  assert.ok(p.wallRunTimer <= 0, "run expired");
+  assert.equal(p.grounded, false, "still airborne");
+  step(p, input, w, 0.25);
+  assert.ok(p.wallRunTimer <= 0, "does not re-engage in the same airtime");
+  assert.equal(p.wallSlide, true, "wall slide takes over");
+  assert.ok(p.vy <= PHYS.wallSlideMax + 1, `slide capped (vy=${p.vy})`);
+});
+
+test("jumping during a wall-run wall-jumps away from the wall", () => {
+  const { p, input, w } = startWallRun();
+  assert.ok(p.wallRunTimer > 0, "wall run engaged");
+  input.tap("jump");
+  step(p, input, w, 1 / 120);
+  assert.equal(p.wallRunTimer, 0, "wall jump cancels the run");
+  assert.ok(p.vx < -100, `launched away from the right wall (vx=${p.vx})`);
+  assert.ok(p.vy < 0, "wall jump rises");
+});
+
+// ---- grapple reel in/out (Pass 8: previously implemented but untested) ----
+
+const TALL_ROOM = [
+  "##############################",
+  "#............................#",
+  "#............................#",
+  "#............................#",
+  "#............................#",
+  "#............................#",
+  "#............................#",
+  "#............................#",
+  "#............................#",
+  "#............................#",
+  "#............................#",
+  "#............................#",
+  "#............................#",
+  "##############################",
+];
+const ANCHOR = { x: 12 * TILE, y: 4 * TILE };
+
+function grappledPlayer() {
+  // Tall room + high anchor: even a fully reeled-out rope (128px) cannot reach the floor,
+  // which matters because landing releases the grapple by design.
+  const w = worldFrom(TALL_ROOM, { anchors: [ANCHOR] });
+  const p = new Player(8 * TILE, 11 * TILE, ALL_ABILITIES);
+  step(p, makeInput(), w, 0.5);
+  const input = makeInput();
+  input.tap("jump");
+  step(p, input, w, 0.2);
+  input.tap("grapple");
+  step(p, input, w, 1 / 120);
+  assert.ok(p.grapple, "attached");
+  return { w, p };
+}
+
+test("grapple reel-in shortens the rope and pulls the player up toward the anchor", () => {
+  const { w, p } = grappledPlayer();
+  const len0 = p.grapple.len;
+  const cy0 = p.cy;
+  const input = makeInput();
+  input.hold("up");
+  step(p, input, w, 0.5);
+  assert.ok(p.grapple, "still attached");
+  assert.ok(p.grapple.len < len0 - 30, `reeled in (${len0} -> ${p.grapple.len})`);
+  const d = Math.hypot(p.cx - ANCHOR.x, p.cy - ANCHOR.y);
+  assert.ok(d <= p.grapple.len + 2, "rope constraint holds at the new length");
+  assert.ok(p.cy < cy0 - 10, `player rose toward the anchor (${cy0} -> ${p.cy})`);
+});
+
+test("grapple reel-out lengthens the rope, clamped to [24, grappleRange]", () => {
+  const { w, p } = grappledPlayer();
+  const len0 = p.grapple.len;
+  const input = makeInput();
+  input.hold("down");
+  step(p, input, w, 0.5);
+  assert.ok(p.grapple.len > len0 + 15, `reeled out (${len0} -> ${p.grapple.len})`); // +45 raw, may clamp at the cap
+  assert.ok(p.grapple.len <= PHYS.grappleRange, "never beyond grappleRange");
+  const d = Math.hypot(p.cx - ANCHOR.x, p.cy - ANCHOR.y);
+  assert.ok(d <= p.grapple.len + 2, "rope constraint holds at the new length");
+  input.release("down");
+  input.hold("up");
+  step(p, input, w, 3);
+  assert.equal(p.grapple.len, 24, "reel-in clamps at the minimum length");
+  input.release("up");
+  input.hold("down");
+  step(p, input, w, 3);
+  assert.equal(p.grapple.len, PHYS.grappleRange, "reel-out clamps at grappleRange");
+});
+
+test("grapple swing input builds sideways momentum along the rope", () => {
+  const { w, p } = grappledPlayer();
+  const input = makeInput();
+  input.hold("down");
+  step(p, input, w, 0.4); // let the rope out first so there is room to swing
+  input.release("down");
+  const cx0 = p.cx;
+  input.hold("right");
+  step(p, input, w, 0.5);
+  assert.ok(p.cx > cx0 + 15, `swung right (${cx0} -> ${p.cx})`);
+  const d = Math.hypot(p.cx - ANCHOR.x, p.cy - ANCHOR.y);
+  assert.ok(d <= p.grapple.len + 2, "rope constraint holds while swinging");
 });

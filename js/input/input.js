@@ -1,9 +1,12 @@
 /*
  * Input: keyboard (remappable), touch buttons and gamepads, merged into one action interface.
- *   held(action)    — currently down
- *   pressed(action) — went down since the last simulation step (cleared by endStep())
- * Edge presses are latched until a simulation step consumes them, so a quick tap between two
- * fixed-timestep updates is never lost.
+ *   held(action)     — currently down
+ *   pressed(action)  — went down since the last simulation step (cleared by endStep())
+ *   released(action) — went up since the last simulation step (cleared by endStep())
+ * Edge presses and releases are latched until a simulation step consumes them, so a quick
+ * tap between two fixed-timestep updates is never lost. A release only latches when the
+ * action becomes inactive across *all* sources — letting go of one of two keys/buttons
+ * holding the same action is not a release.
  */
 
 export const ACTIONS = ["left", "right", "up", "down", "jump", "sprint", "dash", "gravity", "grapple", "melee", "shot", "pause"];
@@ -52,7 +55,9 @@ export class Input {
     this.down = new Set(); // physical key codes
     this.touch = new Set(); // actions held by touch buttons
     this.pad = new Set(); // actions held on gamepad
+    this._padScratch = new Set(); // recycled by pollGamepad (swapped with `pad` each poll)
     this.latched = new Set(); // actions pressed since last step
+    this.releasedLatched = new Set(); // actions released since last step
     this.prevActive = new Set();
     this.listeners = [];
     this.enabled = true;
@@ -96,25 +101,45 @@ export class Input {
   }
 
   keyup(e) {
+    if (!this.down.has(e.code)) return;
+    const acts = this.actionsForCode(e.code);
+    const was = acts.map((a) => this.held(a));
     this.down.delete(e.code);
+    acts.forEach((a, i) => this._latchRelease(a, was[i]));
   }
 
   clear() {
     this.down.clear();
     this.touch.clear();
     this.latched.clear();
+    this.releasedLatched.clear();
   }
 
   setTouch(action, on) {
     if (on) {
       if (!this.touch.has(action)) this.latched.add(action);
       this.touch.add(action);
-    } else this.touch.delete(action);
+    } else {
+      if (!this.touch.has(action)) return;
+      const was = this.held(action);
+      this.touch.delete(action);
+      this._latchRelease(action, was);
+    }
+  }
+
+  /** Latch a release edge for `action` if it was active and no longer is. */
+  _latchRelease(action, wasActive) {
+    if (wasActive && !this.held(action)) this.releasedLatched.add(action);
   }
 
   pollGamepad() {
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-    const now = new Set();
+    // Reuse the scratch set instead of allocating a new Set every frame:
+    // fill it, then swap it with the previous `pad` set, which becomes next
+    // poll's scratch. `held()` reads only the current `pad`, so the swap is
+    // invisible outside this method.
+    const now = this._padScratch;
+    now.clear();
     for (const p of pads) {
       if (!p) continue;
       const b = (i) => p.buttons[i] && p.buttons[i].pressed;
@@ -134,7 +159,16 @@ export class Input {
       if (b(9)) now.add("pause");
     }
     for (const a of now) if (!this.pad.has(a)) this.latched.add(a);
+    // Actions the pad held last poll but no longer does are release
+    // candidates; they only latch once the swap below makes held()
+    // reflect the new pad state (another source may still hold them).
+    const dropped = [];
+    for (const a of this.pad) if (!now.has(a)) dropped.push(a);
+    const prev = this.pad;
+    prev.clear();
+    this._padScratch = prev;
     this.pad = now;
+    for (const a of dropped) this._latchRelease(a, true);
   }
 
   held(a) {
@@ -149,13 +183,14 @@ export class Input {
     return this.latched.has(a);
   }
 
-  released() {
-    return false;
+  released(a) {
+    return this.releasedLatched.has(a);
   }
 
   /** Called after each fixed simulation step. */
   endStep() {
     this.latched.clear();
+    this.releasedLatched.clear();
   }
 
   /** Consumes a latched press outside of gameplay (menus/pause). */

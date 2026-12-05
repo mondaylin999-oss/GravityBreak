@@ -26,11 +26,24 @@ export class Renderer {
     this.bgCache = {};
     this.tileCache = {};
     this.quality = "high";
+    // Set by the shell (Game.updateTouchVisibility): true while the on-screen
+    // touch controls are visible, so the HUD can keep its text clear of them.
+    this.touchHud = false;
+    // Set by the shell (Game.applyEffects, Fix Pass 10): true while
+    // reduced-flash effects are in force — the gravity distortion is
+    // skipped and the full-screen flash/strobe sites in drawScreenFx
+    // render damped (steady, low alpha) instead of strobing.
+    this.reducedFx = false;
     this.toasts = [];
     this.banner = null;
     this.distort = 0;
     this.distortX = 0;
     this.distortY = 0;
+    // Offscreen snapshot buffer for the gravity distortion (Fix Pass 6,
+    // AUDIT B7): created lazily, sized to the canvas, and reused every
+    // frame — applyDistortion must never draw the canvas onto itself.
+    this.distortBuf = null;
+    this.distortBufCtx = null;
   }
 
   setQuality(q) {
@@ -53,8 +66,15 @@ export class Renderer {
   }
 
   tick(dt) {
-    for (const t of this.toasts) t.time -= dt;
-    this.toasts = this.toasts.filter((t) => t.time > 0);
+    // Age and prune toasts by in-place compaction — tick runs every render
+    // frame, so a `.filter()` here would allocate a new array per frame.
+    let w = 0;
+    for (let i = 0; i < this.toasts.length; i++) {
+      const t = this.toasts[i];
+      t.time -= dt;
+      if (t.time > 0) this.toasts[w++] = t;
+    }
+    this.toasts.length = w;
     if (this.banner) {
       this.banner.time -= dt;
       if (this.banner.time <= 0) this.banner = null;
@@ -92,7 +112,7 @@ export class Renderer {
     this.drawHazards(g, scene, cam, time);
     g.restore();
 
-    if (this.distort > 0 && this.quality !== "low") this.applyDistortion(g, cam);
+    if (this.distort > 0 && this.quality !== "low" && !this.reducedFx) this.applyDistortion(g, cam);
     this.drawScreenFx(g, scene, time);
     if (!opts.noHud) this.drawHud(g, scene, time);
   }
@@ -833,21 +853,37 @@ export class Renderer {
   }
 
   applyDistortion(g, cam) {
+    // Snapshot the finished frame to the offscreen buffer first, then draw
+    // the displaced strips FROM the buffer. Drawing the canvas onto itself
+    // in overlapping strips (the old implementation) is a classic source of
+    // browser-specific smearing; the buffer makes the result identical on
+    // every engine. Strip offsets/math are unchanged.
+    if (!this.distortBuf || this.distortBuf.width !== this.canvas.width || this.distortBuf.height !== this.canvas.height) {
+      this.distortBuf = makeCanvas(this.canvas.width, this.canvas.height);
+      this.distortBufCtx = ctx2d(this.distortBuf);
+    }
+    const buf = this.distortBufCtx;
+    if (buf.clearRect) buf.clearRect(0, 0, this.distortBuf.width, this.distortBuf.height);
+    buf.drawImage(this.canvas, 0, 0);
     const k = this.distort / 0.35;
     const cy = Math.round(this.distortY - cam.y);
     const band = 60;
     for (let y = Math.max(0, cy - band); y < Math.min(VIEW_H, cy + band); y += 2) {
       const off = Math.round(Math.sin((y - cy) * 0.25 + k * 20) * 4 * k * (1 - Math.abs(y - cy) / band));
-      if (off) g.drawImage(this.canvas, 0, y, VIEW_W, 2, off, y, VIEW_W, 2);
+      if (off) g.drawImage(this.distortBuf, 0, y, VIEW_W, 2, off, y, VIEW_W, 2);
     }
   }
 
   drawScreenFx(g, scene, time) {
+    // Reduced-flash (Fix Pass 10): the three full-screen flash/strobe
+    // sites below — the boss screen-warning border, the low-HP vignette
+    // pulse and the scene.flash overlay — render steady and faint
+    // instead of strobing/pulsing/full-strength while this.reducedFx.
     // boss screen warnings (gravity flips)
     if (scene.boss) {
       for (const w of scene.boss.warnings)
         if (w.kind === "screen") {
-          g.globalAlpha = 0.15 + w.strength * 0.35 * (Math.floor(time * 12) % 2 ? 1 : 0.5);
+          g.globalAlpha = this.reducedFx ? 0.15 + w.strength * 0.15 : 0.15 + w.strength * 0.35 * (Math.floor(time * 12) % 2 ? 1 : 0.5);
           g.fillStyle = w.color;
           g.fillRect(0, 0, VIEW_W, 6);
           g.fillRect(0, VIEW_H - 6, VIEW_W, 6);
@@ -860,14 +896,14 @@ export class Renderer {
     // low HP vignette
     const p = scene.player;
     if (!p.dead && p.hp === 1) {
-      g.globalAlpha = 0.12 + Math.sin(time * 5) * 0.06;
+      g.globalAlpha = this.reducedFx ? 0.12 : 0.12 + Math.sin(time * 5) * 0.06;
       g.fillStyle = "#ff2050";
       g.fillRect(0, 0, VIEW_W, 3);
       g.fillRect(0, VIEW_H - 3, VIEW_W, 3);
       g.globalAlpha = 1;
     }
     if (scene.flash) {
-      g.globalAlpha = Math.max(0, scene.flash.time / scene.flash.max) * 0.6;
+      g.globalAlpha = Math.max(0, scene.flash.time / scene.flash.max) * (this.reducedFx ? 0.15 : 0.6);
       g.fillStyle = scene.flash.color;
       g.fillRect(0, 0, VIEW_W, VIEW_H);
       g.globalAlpha = 1;
@@ -889,6 +925,15 @@ export class Renderer {
   drawHud(g, scene, time) {
     const p = scene.player;
     const S = this.sprites;
+    // The HUD shares one context with the whole world pass, and several world
+    // effects (gravity distortion, hazard flicker, boss warnings, searchlights)
+    // set globalAlpha / composite state on it. The HUD must always show true
+    // state, so isolate it: draw at full opacity with the default composite op
+    // regardless of whatever state the world pass left behind — otherwise a
+    // full heart could be painted dimmed and read as an empty one.
+    g.save();
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = "source-over";
     // hearts
     for (let i = 0; i < p.maxHp; i++) g.drawImage(i < p.hp ? S.heart : S.heartEmpty, 8 + i * 9, 8);
     // energy bar
@@ -932,8 +977,14 @@ export class Renderer {
         g.drawImage(S.chip, VIEW_W - 71, 17);
         drawText(g, `${scene.stats.chips.length}/${scene.chips.length}`, VIEW_W - 60, 19, { color: "#ffcc33" });
       }
-      drawText(g, formatTime(scene.stats.time), VIEW_W - 8, VIEW_H - 14, { align: "right", color: "#9aa0b5" });
-      drawText(g, `${scene.def.id} ${scene.def.name}`, 8, VIEW_H - 14, { color: "#6b6f82" });
+      // With the touch controls visible, the bottom corners belong to the
+      // D-pad and JUMP clusters (see style.css), which used to cover this
+      // footer text. It then moves to the free strip under the top HUD rows
+      // (glyphs y27-33: below the hearts/energy/icons, above the pause
+      // button's top edge at y34, clear of every touch button).
+      const footY = this.touchHud ? 27 : VIEW_H - 14;
+      drawText(g, formatTime(scene.stats.time), VIEW_W - 8, footY, { align: "right", color: "#9aa0b5" });
+      drawText(g, `${scene.def.id} ${scene.def.name}`, 8, footY, { color: "#6b6f82" });
     }
 
     // boss bar
@@ -958,7 +1009,11 @@ export class Renderer {
     if (scene.terminal && scene.phase === "play") {
       const lines = wrap(scene.terminal.text, 62);
       const h = lines.length * 10 + 10;
-      const y = VIEW_H - h - 24;
+      // Same touch-overlap problem as the footer: at the bottom of the stage
+      // this box sits behind the D-pad / GRAV buttons. With touch controls
+      // visible it instead ends at y=148, just above the highest touch
+      // button (HOOK, top edge y150), so ECHO's hints stay readable.
+      const y = this.touchHud ? 148 - h : VIEW_H - h - 24;
       prect(g, 20, y, VIEW_W - 40, h, "rgba(7,4,15,0.88)");
       prect(g, 20, y, VIEW_W - 40, 1, "#55ffff");
       prect(g, 20, y + h - 1, VIEW_W - 40, 1, "#55ffff");
@@ -987,6 +1042,7 @@ export class Renderer {
       if (bn.sub) drawText(g, bn.sub, VIEW_W / 2, 126, { align: "center", color: "#f4f1ff" });
       g.globalAlpha = 1;
     }
+    g.restore();
   }
 }
 

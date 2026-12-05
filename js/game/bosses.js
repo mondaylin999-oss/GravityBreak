@@ -12,9 +12,15 @@ import { clamp, sign } from "../engine/math.js";
  */
 
 class Boss {
-  constructor(name, hp) {
+  constructor(name, hp, rng = null) {
     this.name = name;
     this.hp = hp;
+    // Seeded gameplay RNG (Fix Pass 6, AUDIT B5): the scene passes its
+    // per-attempt stream so gameplay-affecting picks replay from the seed.
+    // Cosmetic rolls (death-explosion particles, step sounds, steam/spark
+    // bursts, vortex motes) intentionally stay on Math.random via the
+    // particle pool / direct calls — they cannot affect gameplay.
+    this.rng = rng;
     this.maxHp = hp;
     this.phase = 1;
     this.dead = false;
@@ -28,6 +34,10 @@ class Boss {
     this.warnings = [];
     this.invuln = 0;
     this.attackIndex = 0;
+  }
+  /** Next value from the seeded gameplay stream (falls back to Math.random when constructed standalone). */
+  rand() {
+    return this.rng ? this.rng.next() : Math.random();
   }
   setState(s) {
     this.state = s;
@@ -101,8 +111,8 @@ class Boss {
 
 /* ------------------------------------------------------------------ SECURITY MECH (World 1) */
 export class MechBoss extends Boss {
-  constructor(arena) {
-    super("SECURITY MECH", 24);
+  constructor(arena, rng = null) {
+    super("SECURITY MECH", 24, rng);
     this.arena = arena; // {w,h,floorY}
     this.w = 44;
     this.h = 52;
@@ -190,7 +200,7 @@ export class MechBoss extends Boss {
         if (this.stateTime < 0.05 && !this.missiles.length) {
           const n = this.phase === 3 ? 6 : 4;
           this.missiles = [{ x: p.cx, t: 0 }];
-          for (let i = 1; i < n; i++) this.missiles.push({ x: 30 + Math.random() * (this.arena.w - 60), t: -i * 0.15 });
+          for (let i = 1; i < n; i++) this.missiles.push({ x: 30 + this.rand() * (this.arena.w - 60), t: -i * 0.15 });
           scene.sfx("alarm");
         }
         for (const m of this.missiles) {
@@ -248,8 +258,8 @@ export class MechBoss extends Boss {
 
 /* ------------------------------------------------------------------ GRAVITY WARDEN (World 2) */
 export class WardenBoss extends Boss {
-  constructor(arena) {
-    super("GRAVITY WARDEN", 30);
+  constructor(arena, rng = null) {
+    super("GRAVITY WARDEN", 30, rng);
     this.arena = arena;
     this.w = 28;
     this.h = 28;
@@ -332,7 +342,7 @@ export class WardenBoss extends Boss {
         this.alpha = 1 - this.stateTime / 0.45;
         if (this.stateTime > 0.45) {
           const opts = this.spots.filter((s) => Math.hypot(s.x - p.x, s.y - p.y) > 90);
-          this.next = opts[Math.floor(Math.random() * opts.length)] || this.spots[0];
+          this.next = opts[Math.floor(this.rand() * opts.length)] || this.spots[0];
           this.setState("teleportIn");
           scene.sfx("teleport");
         }
@@ -358,8 +368,8 @@ export class WardenBoss extends Boss {
 
 /* ------------------------------------------------------------------ SINGULARITY CORE (World 5) */
 export class CoreBoss extends Boss {
-  constructor(arena) {
-    super("SINGULARITY CORE", 30);
+  constructor(arena, rng = null) {
+    super("SINGULARITY CORE", 30, rng);
     this.arena = arena;
     this.w = 40;
     this.h = 40;
@@ -476,7 +486,7 @@ export class CoreBoss extends Boss {
           const cols = [];
           for (let i = 1; i < Math.floor(this.arena.w / 48) - 1; i++) if (i !== safe) cols.push(i);
           for (let i = 0; i < n && cols.length; i++) {
-            const c = cols.splice(Math.floor(Math.random() * cols.length), 1)[0];
+            const c = cols.splice(Math.floor(this.rand() * cols.length), 1)[0];
             this.pillars.push(c * 48 + 8);
           }
           // one pillar always on the player so standing still isn't safe
@@ -515,10 +525,10 @@ export class CoreBoss extends Boss {
   }
 }
 
-export function createBoss(kind, arena) {
-  if (kind === "mech") return new MechBoss(arena);
-  if (kind === "warden") return new WardenBoss(arena);
-  if (kind === "core") return new CoreBoss(arena);
+export function createBoss(kind, arena, rng = null) {
+  if (kind === "mech") return new MechBoss(arena, rng);
+  if (kind === "warden") return new WardenBoss(arena, rng);
+  if (kind === "core") return new CoreBoss(arena, rng);
   throw new Error(`unknown boss ${kind}`);
 }
 
