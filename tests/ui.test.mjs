@@ -45,7 +45,9 @@ const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h
 test("touch buttons never overlap the HUD text zones used when touch is visible", () => {
   const css = readFileSync(new URL("../style.css", import.meta.url), "utf8");
   const base = cssRule(css, /#touch button \{([^}]*)\}/);
-  const names = ["up", "left", "right", "down", "jump", "dash", "atk", "shot", "grav", "hook", "sprint", "pause"];
+  // Movement and sprint live on the dual-zone stick now (TOUCH_STICK.md);
+  // its zone is checked against the same HUD zones below.
+  const names = ["jump", "dash", "atk", "shot", "grav", "hook", "pause"];
   const buttons = names.map((n) => {
     const rule = { ...base, ...cssRule(css, new RegExp(`\\.t-${n} \\{([^}]*)\\}`)) };
     const w = rule.width ?? base.width;
@@ -74,6 +76,12 @@ test("touch buttons never overlap the HUD text zones used when touch is visible"
   ];
   for (const b of buttons)
     for (const z of zones) assert.ok(!overlaps(b, z), `${b.n} button (${b.x},${b.y},${b.w}x${b.h}) must not cover the ${z.n} zone (${z.x},${z.y},${z.w}x${z.h})`);
+  // The stick zone (the movement thumb's landing area, bottom-left)
+  // stays on stage and clear of the same HUD text zones.
+  const zr = cssRule(css, /#touch \.stick-zone \{([^}]*)\}/);
+  const zone = { n: "stick zone", x: zr.left ?? 0, y: STAGE.h - (zr.bottom ?? 0) - zr.height, w: zr.width, h: zr.height };
+  assert.ok(zone.x >= 0 && zone.y >= 0 && zone.x + zone.w <= STAGE.w && zone.y + zone.h <= STAGE.h, "stick zone stays on stage");
+  for (const z of zones) assert.ok(!overlaps(zone, z), `stick zone (${zone.x},${zone.y},${zone.w}x${zone.h}) must not cover the ${z.n} zone (${z.x},${z.y},${z.w}x${z.h})`);
 });
 
 test("the shell tells the renderer when touch controls are visible", () => {
@@ -210,4 +218,11 @@ test("portrait rotate hint is CSS-only and can only appear on small touch screen
   assert.ok(media, "the hint only appears in portrait on small coarse-pointer screens");
   assert.match(media[1], /#rotate-hint \{\s*display: block/, "the media query shows the hint");
   assert.match(media[1], /pointer-events: none/, "the hint can never block input");
+});
+
+test("chip reader header shows the computed fragment total, never a hardcoded one", () => {
+  const screens = readFileSync(new URL("../js/ui/screens.js", import.meta.url), "utf8");
+  assert.ok(!/\/\d+ FRAGMENTS DECRYPTED/.test(screens), "no hardcoded fragment total in the archive header");
+  assert.match(screens, /Object\.keys\(CHIP_LORE\)\.length/, "the header total is computed from the CHIP_LORE registry");
+  assert.match(screens, /\$\{found\.length\}\/\$\{totalFragments\} FRAGMENTS DECRYPTED/, "the header renders found/computed-total");
 });

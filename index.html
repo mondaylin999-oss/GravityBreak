@@ -30,14 +30,16 @@
              Operable buttons must stay in the accessibility tree: no
              aria-hidden here, and every button carries an aria-label. -->
         <div id="touch" class="hidden">
-          <div class="pad">
-            <button data-act="up" class="t-up" aria-label="Up, climb or reel in">▲</button>
-            <button data-act="left" class="t-left" aria-label="Move left">◀</button>
-            <button data-act="right" class="t-right" aria-label="Move right">▶</button>
-            <button data-act="down" class="t-down" aria-label="Slide, drop or reel out">▼</button>
+          <!-- Dual-zone movement stick (TideCatcher pattern, TOUCH_STICK.md):
+               a floating two-circle stick replaces the old D-pad + RUN
+               button. Push a little to walk, push to the outer ring to
+               sprint; up/down on the stick aim, climb, slide and reel. -->
+          <div class="stick-zone" id="stickZone" role="img" aria-label="Movement stick: push a little to walk, push to the outer ring to run">
+            <div class="stick" id="stick" data-zone="idle" hidden>
+              <div class="stick-knob" id="stickKnob"></div>
+            </div>
           </div>
           <div class="acts">
-            <button data-act="sprint" class="t-sprint" aria-label="Sprint">RUN</button>
             <button data-act="gravity" class="t-grav" aria-label="Reverse gravity">GRAV</button>
             <button data-act="grapple" class="t-hook" aria-label="Grapple">HOOK</button>
             <button data-act="shot" class="t-shot" aria-label="Energy shot">SHOT</button>

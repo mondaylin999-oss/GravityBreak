@@ -98,12 +98,22 @@ test("touch controls are in the accessibility tree and every button is labelled"
   const container = html.match(/<div id="touch"[^>]*>/);
   assert.ok(container, "touch container exists");
   assert.ok(!/aria-hidden/.test(container[0]), "the touch container is not aria-hidden");
+  // Movement (left/right/up/down) and sprint moved to the dual-zone
+  // stick (TOUCH_STICK.md); the seven remaining action buttons stay.
   const buttons = [...html.matchAll(/<button data-act="([a-z]+)"[^>]*>/g)];
-  assert.equal(buttons.length, 12, "all 12 touch buttons are present");
+  assert.equal(buttons.length, 7, "all 7 touch buttons are present");
   for (const [, act] of buttons) {
     const tag = buttons.find((m) => m[1] === act)[0];
     assert.match(tag, /aria-label="[^"]+"/, `${act} button has an aria-label`);
   }
+  for (const act of ["left", "right", "up", "down", "sprint"]) {
+    assert.ok(!html.includes(`data-act="${act}"`), `${act} is on the stick, not a button`);
+  }
+  const zone = html.match(/<div class="stick-zone" id="stickZone"[^>]*>/);
+  assert.ok(zone, "the stick zone exists");
+  assert.match(zone[0], /aria-label="[^"]+"/, "the stick zone is labelled");
+  assert.match(html, /<div class="stick" id="stick"/, "the stick element exists");
+  assert.match(html, /<div class="stick-knob" id="stickKnob"/, "the stick knob exists");
 });
 
 /* --------------------------------------------------------- dialogue keys */

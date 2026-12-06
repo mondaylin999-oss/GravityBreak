@@ -580,21 +580,68 @@ input.name {
   background: rgba(85, 255, 255, 0.35);
 }
 
-#touch .pad .t-left {
-  left: 4px;
-  bottom: 36px;
+/* Dual-zone movement stick (TideCatcher pattern, TOUCH_STICK.md). The
+   zone is the thumb's landing area, kept inside the footprint the old
+   D-pad cluster used so it can never cover the touch-mode HUD text
+   (the terminal box ends at y148; this zone starts at y152). The stick
+   itself is floating: it appears where the thumb lands inside the
+   zone, drawn as two circles — inner ring = walk, outer ring = run. */
+#touch .stick-zone {
+  pointer-events: auto;
+  position: absolute;
+  left: 0px;
+  bottom: 0px;
+  width: 210px;
+  height: 118px;
+  touch-action: none;
 }
-#touch .pad .t-right {
-  left: 76px;
-  bottom: 36px;
+#touch .stick {
+  position: absolute;
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  border: 1px solid rgba(85, 255, 255, 0.55);
+  background: rgba(20, 12, 44, 0.35);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
 }
-#touch .pad .t-up {
-  left: 40px;
-  bottom: 72px;
+/* The inner circle: the walk zone. */
+#touch .stick::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 40px;
+  height: 40px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 1px solid rgba(85, 255, 255, 0.35);
+  background: rgba(85, 255, 255, 0.06);
 }
-#touch .pad .t-down {
-  left: 40px;
-  bottom: 4px;
+#touch .stick-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1px solid rgba(244, 241, 255, 0.7);
+  background: rgba(85, 255, 255, 0.35);
+  transform: translate(-50%, -50%);
+}
+/* Walk state: the inner ring lights up cyan. */
+#touch .stick[data-zone="walk"]::before {
+  border-color: var(--cyan);
+  background: rgba(85, 255, 255, 0.18);
+  box-shadow: 0 0 8px rgba(85, 255, 255, 0.5);
+}
+/* Run state: the whole stick turns magenta, knob included. */
+#touch .stick[data-zone="run"] {
+  border-color: var(--pink);
+  background: rgba(255, 79, 216, 0.14);
+}
+#touch .stick[data-zone="run"] .stick-knob {
+  background: rgba(255, 79, 216, 0.55);
 }
 #touch .acts .t-jump {
   right: 8px;
@@ -624,10 +671,6 @@ input.name {
 #touch .acts .t-hook {
   right: 106px;
   bottom: 76px;
-}
-#touch .acts .t-sprint {
-  right: 158px;
-  bottom: 10px;
 }
 #touch .t-pause {
   right: 6px;

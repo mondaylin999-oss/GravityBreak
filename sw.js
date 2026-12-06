@@ -47,6 +47,7 @@ const PRECACHE = [
   "js/game/scene.js",
   "js/input/input.js",
   "js/input/touchButtons.js",
+  "js/input/touchStick.js",
   "js/levels/endless.js",
   "js/levels/format.js",
   "js/levels/levelManager.js",

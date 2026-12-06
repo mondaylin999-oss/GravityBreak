@@ -5,6 +5,7 @@ import { Renderer } from "./render/renderer.js";
 import { AudioSystem, musicIntensity } from "./audio/audio.js";
 import { Input, keyLabel, swapKeyNames } from "./input/input.js";
 import { TouchPressTracker } from "./input/touchButtons.js";
+import { TouchStick } from "./input/touchStick.js";
 import { SaveManager } from "./save.js";
 import { getLevel, nextLevelId, WORLDS, levelsOfWorld } from "./levels/levelManager.js";
 import * as Screens from "./ui/screens.js";
@@ -352,9 +353,68 @@ class Game {
       // early; the tracker ignores it once the press is already released.
       b.addEventListener("lostpointercapture", release);
     }
+    // Dual-zone movement stick (TideCatcher pattern, TOUCH_STICK.md):
+    // a floating two-circle stick in the bottom-left zone replaces the
+    // old D-pad cluster and the RUN button. The stick logic is DOM-free
+    // (TouchStick) and feeds Input.setTouch exactly like the buttons,
+    // so walk/run are the game's real move/sprint actions. The shell
+    // only converts pointer coordinates to stage space and paints.
+    const zoneEl = this.touchEl.querySelector("#stickZone");
+    const stickEl = this.touchEl.querySelector("#stick");
+    const knobEl = this.touchEl.querySelector("#stickKnob");
+    this.touchStick = new TouchStick((act, on) => this.input.setTouch(act, on));
+    const toStage = (e) => {
+      const r = this.stage.getBoundingClientRect();
+      return { x: (e.clientX - r.left) / this.scale, y: (e.clientY - r.top) / this.scale };
+    };
+    const paintStick = () => {
+      const s = this.touchStick;
+      if (!s.active) {
+        stickEl.hidden = true;
+        stickEl.dataset.zone = "idle";
+        knobEl.style.transform = "translate(-50%, -50%)";
+        return;
+      }
+      stickEl.hidden = false;
+      stickEl.dataset.zone = s.zone;
+      // The stick element is positioned inside the zone; the zone's own
+      // offset within the stage converts stage coords to zone coords.
+      stickEl.style.left = `${s.originX - zoneEl.offsetLeft}px`;
+      stickEl.style.top = `${s.originY - zoneEl.offsetTop}px`;
+      knobEl.style.transform = `translate(calc(-50% + ${s.knobX}px), calc(-50% + ${s.knobY}px))`;
+    };
+    zoneEl.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      this.audio.unlock();
+      const p = toStage(e);
+      if (!this.touchStick.press(e.pointerId, p.x, p.y)) return;
+      // Capture to the zone: moves keep arriving even when the thumb
+      // slides past the zone's edge, until that same pointer lifts.
+      try {
+        zoneEl.setPointerCapture(e.pointerId);
+      } catch {
+        /* older browsers: fall back to plain up/cancel on the zone */
+      }
+      paintStick();
+    });
+    zoneEl.addEventListener("pointermove", (e) => {
+      const p = toStage(e);
+      if (this.touchStick.move(e.pointerId, p.x, p.y)) paintStick();
+    });
+    const stickRelease = (e) => {
+      if (this.touchStick.release(e.pointerId)) paintStick();
+    };
+    zoneEl.addEventListener("pointerup", stickRelease);
+    zoneEl.addEventListener("pointercancel", stickRelease);
+    zoneEl.addEventListener("lostpointercapture", stickRelease);
     // Window blur runs Input.clear(), which drops held touch actions;
     // release the tracker too so no button stays lit or stuck afterwards.
-    window.addEventListener("blur", () => this.touchPresses.releaseAll());
+    // The stick releases with it, so its thumb can never stick either.
+    window.addEventListener("blur", () => {
+      this.touchPresses.releaseAll();
+      this.touchStick.releaseAll();
+      paintStick();
+    });
   }
 
   /* ------------------------------------------------------------------ screens */
