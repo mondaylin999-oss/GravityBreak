@@ -3,7 +3,7 @@ import { WORLDS, LEVELS, levelsOfWorld, getLevel } from "../levels/levelManager.
 import { ACTIONS, ACTION_LABELS, keyLabel, DEFAULT_BINDINGS } from "../input/input.js";
 import { formatTime } from "../render/renderer.js";
 import { MAP_NODES } from "../render/worldmap.js";
-import { CACHE_ITEMS, CACHE_SLOTS, MASTERY_GOALS, PAR_TIMES, masteryFor, masteryTotal, loreFor } from "../meta.js";
+import { CACHE_ITEMS, CACHE_SLOTS, CHIP_LORE, MASTERY_GOALS, PAR_TIMES, masteryFor, masteryTotal, loreFor } from "../meta.js";
 import { medalThresholds, RUSH_LEVELS, todayKey } from "../modes.js";
 
 /*
@@ -102,6 +102,10 @@ export function cacheScreen(game) {
  */
 export function chipReaderScreen(game) {
   const found = game.save.data.progress.chips;
+  // Total fragments = the CHIP_LORE registry size. A test pins CHIP_LORE's
+  // keys to exactly the chips parseLevel() finds in the level data, so this
+  // count can never drift from the real chip total (33 since Pass 8).
+  const totalFragments = Object.keys(CHIP_LORE).length;
   const list = h("div", { class: "lore" });
   for (const def of LEVELS) {
     const ids = found.filter((c) => c.startsWith(def.id + ":")).sort();
@@ -123,7 +127,7 @@ export function chipReaderScreen(game) {
       "div",
       { class: "screen solid" },
       h("h2", {}, "DATA CHIPS"),
-      h("div", { class: "small", style: { color: "#ffcc33" } }, `${found.length}/28 FRAGMENTS DECRYPTED — ECHO'S ARCHIVE`),
+      h("div", { class: "small", style: { color: "#ffcc33" } }, `${found.length}/${totalFragments} FRAGMENTS DECRYPTED — ECHO'S ARCHIVE`),
       h("div", { class: "panel scroll" }, list),
       h("div", { class: "menu row" }, h("button", { onclick: () => game.show("main") }, "BACK"))
     ),
