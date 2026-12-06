@@ -34,6 +34,7 @@ import { createEnemy } from "../js/game/enemies.js";
 import { ProjectilePool } from "../js/game/pools.js";
 import { parseLevel } from "../js/levels/format.js";
 import { LEVELS, abilitiesForLevel, getLevel } from "../js/levels/levelManager.js";
+import { TRIAL_LEVELS } from "../js/levels/trials.js";
 import { T } from "../js/engine/tilemap.js";
 import { overlaps, sign } from "../js/engine/math.js";
 import { TILE, VIEW_W, VIEW_H, PLAYER, ALL_ABILITIES } from "../js/config.js";
@@ -2021,7 +2022,13 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     }
   }
   if (mode === "pressure" || mode === "all") {
-    for (const id of ["1-2", "4-2", "4-3", "3-1", "3-2", "3-3", "4-1", "5-2"]) {
+    // Explicit `pressure <id...>` runs just those levels (ECHO TRIALS
+    // evidence runs pass T-1/T-2/T-3 here); bare `pressure`/`all` keep
+    // the story battery. Seeds in argv are numbers, so getLevel() can
+    // never mistake one for a level id.
+    const wanted = mode === "pressure" ? process.argv.slice(3).filter((a) => getLevel(a)) : [];
+    const list = wanted.length ? wanted : ["1-2", "4-2", "4-3", "3-1", "3-2", "3-3", "4-1", "5-2"];
+    for (const id of list) {
       const t0 = Date.now();
       const r = pressureCheck(getLevel(id));
       const margins = r.perHazard ? ` per-hazard min: ${Object.entries(r.perHazard).map(([k, v]) => `${k}=${v === null ? "—" : `${v}px`}`).join(", ")}` : "";
@@ -2032,7 +2039,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   }
   if (mode === "combat" || mode === "all") {
     const ids = process.argv.slice(3).filter((a) => getLevel(a) && !getLevel(a).boss);
-    const defs = ids.length ? ids.map(getLevel) : LEVELS.filter((d) => !d.boss);
+    const defs = ids.length ? ids.map(getLevel) : [...LEVELS.filter((d) => !d.boss), ...TRIAL_LEVELS];
     for (const def of defs) {
       const t0 = Date.now();
       const r = combatCheck(def);

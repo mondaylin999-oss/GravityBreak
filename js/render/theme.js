@@ -44,8 +44,35 @@ function skyline(g, seed, baseY, minH, maxH, color, windowColors, density = 0.3)
   }
 }
 
-export function buildBackground(themeId) {
+/**
+ * Per-level backdrop seed (Round 3, Slice R3-5): a stable FNV-1a hash of
+ * the level id ("1-1", "2-3", ...). Two levels of one world share the
+ * palette but get different skyline silhouettes, fog-band heights and
+ * weather densities from this seed. "endless" (and any falsy id) means
+ * the plain theme backdrop — Endless and the world map never seed.
+ */
+export function levelSeed(levelId) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < levelId.length; i++) {
+    h ^= levelId.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+/**
+ * Builds the parallax backdrop for a world theme. With a level id the
+ * backdrop is varied deterministically for that level (same id always
+ * paints the same backdrop); without one it is the plain theme
+ * backdrop, byte-identical to before this slice.
+ */
+export function buildBackground(themeId, levelId) {
   const T = THEMES[themeId] || THEMES[1];
+  const seeded = typeof levelId === "string" && levelId.length > 0 && levelId !== "endless";
+  const ls = seeded ? levelSeed(levelId) : 0;
+  // Hash-seed shifter: the unseeded path passes the historic constants
+  // through untouched, so the plain backdrop is pixel-identical.
+  const S = (base) => (seeded ? base + ls : base);
   const sky = makeCanvas(LAYER_W, VIEW_H);
   const gs = ctx2d(sky);
   gradient(gs, LAYER_W, VIEW_H, T.sky);
@@ -70,12 +97,12 @@ export function buildBackground(themeId) {
     // big moon + distant towers + neon mid-rise + near rooftops with signs
     for (let y = -20; y < 20; y++)
       for (let x = -20; x < 20; x++) if (x * x + y * y < 380) prect(gs, 380 + x, 52 + y, 1, 1, x * x + y * y < 250 ? "#f6d8ff" : "#d6a8e8");
-    skyline(gf, 11, VIEW_H, 60, 150, "#1a1236", ["#3a2a6a"], 0.18);
-    skyline(gm, 23, VIEW_H, 40, 120, "#120c26", ["#ff4fd8", "#55ffff", "#ffcc33", "#3a2a6a"], 0.12);
-    skyline(gn, 37, VIEW_H + 10, 20, 70, "#0a0716", null);
+    skyline(gf, S(11), VIEW_H, 60, 150, "#1a1236", ["#3a2a6a"], 0.18);
+    skyline(gm, S(23), VIEW_H, 40, 120, "#120c26", ["#ff4fd8", "#55ffff", "#ffcc33", "#3a2a6a"], 0.12);
+    skyline(gn, S(37), VIEW_H + 10, 20, 70, "#0a0716", null);
     for (let i = 0; i < 6; i++) {
-      const x = Math.floor(hash2(i, 9, 37) * (LAYER_W - 30));
-      const y = VIEW_H - 40 - Math.floor(hash2(i, 8, 37) * 50);
+      const x = Math.floor(hash2(i, 9, S(37)) * (LAYER_W - 30));
+      const y = VIEW_H - 40 - Math.floor(hash2(i, 8, S(37)) * 50);
       // distant neon signs: dim, vertical, clearly part of the backdrop (not platforms)
       const c = ["#7a2a6e", "#2a6f7a", "#7a6a2a"][i % 3];
       prect(gn, x, y, 6, 22, "#07040f");
@@ -85,37 +112,39 @@ export function buildBackground(themeId) {
   } else if (name === "lab") {
     // circuitry walls, tanks, pipes
     for (let i = 0; i < 40; i++) {
-      const x = Math.floor(hash2(i, 0, 3) * LAYER_W);
+      const x = Math.floor(hash2(i, 0, S(3)) * LAYER_W);
       pline(gf, x, 0, x, VIEW_H, "#0c2a38", 2);
-      const y = Math.floor(hash2(i, 1, 3) * VIEW_H);
+      const y = Math.floor(hash2(i, 1, S(3)) * VIEW_H);
       pline(gf, 0, y, LAYER_W, y, "#0b2532", 1);
     }
     for (let i = 0; i < 7; i++) {
       const x = 20 + i * 72;
       prect(gm, x, 70, 34, 160, "#0e3242");
       prect(gm, x + 3, 80, 28, 140, "#11505e");
-      prect(gm, x + 6, 90 + (i % 3) * 20, 22, 110, "#1f8a8a");
+      // tank liquid level varies per level; unseeded it is the historic (i % 3) step
+      const liquidY = seeded ? 90 + Math.floor(hash2(i, 2, ls) * 40) : 90 + (i % 3) * 20;
+      prect(gm, x + 6, liquidY, 22, 110, "#1f8a8a");
       for (let b = 0; b < 6; b++) prect(gm, x + 10 + (b % 3) * 6, 120 + b * 15, 2, 2, "#8affff");
       prect(gm, x - 2, 64, 38, 8, "#0a2430");
       prect(gm, x - 2, 228, 38, 8, "#0a2430");
     }
     for (let i = 0; i < 5; i++) {
-      const y = 30 + i * 50;
+      const y = 30 + i * 50 + (seeded ? Math.floor(hash2(i, 7, ls) * 8) : 0);
       prect(gn, 0, y, LAYER_W, 4, "#081a22");
       prect(gn, 0, y + 1, LAYER_W, 1, "#14404e");
     }
   } else if (name === "collapse") {
     for (let y = -26; y < 26; y++)
       for (let x = -26; x < 26; x++) if (x * x + y * y < 650) prect(gs, 120 + x, 70 + y, 1, 1, "#ff8a3a");
-    skyline(gf, 51, VIEW_H, 70, 170, "#2a0d14", ["#ff8a3a"], 0.05);
+    skyline(gf, S(51), VIEW_H, 70, 170, "#2a0d14", ["#ff8a3a"], 0.05);
     // broken, leaning towers
     for (let i = 0; i < 6; i++) {
       const x = 30 + i * 85;
-      const h = 90 + Math.floor(hash2(i, 0, 61) * 90);
+      const h = 90 + Math.floor(hash2(i, 0, S(61)) * 90);
       for (let y = 0; y < h; y++) prect(gm, x + Math.floor((y / h) * (i % 2 ? 10 : -10)), VIEW_H - y, 28, 1, "#1a080c");
       for (let k = 0; k < 4; k++) prect(gm, x + 4 + k * 6, VIEW_H - h + 4, 3, 6, "#1a080c");
     }
-    for (let i = 0; i < 12; i++) prect(gn, Math.floor(hash2(i, 1, 71) * LAYER_W), VIEW_H - 18 - Math.floor(hash2(i, 2, 71) * 20), 30, 40, "#0d0406");
+    for (let i = 0; i < 12; i++) prect(gn, Math.floor(hash2(i, 1, S(71)) * LAYER_W), VIEW_H - 18 - Math.floor(hash2(i, 2, S(71)) * 20), 30, 40, "#0d0406");
   } else if (name === "inferno") {
     // furnace walls, chains, glowing vents
     for (let i = 0; i < 9; i++) {
@@ -124,12 +153,14 @@ export function buildBackground(themeId) {
       for (let y = 20; y < VIEW_H; y += 40) prect(gf, x + 8, y, 24, 10, "#5a1406");
     }
     for (let i = 0; i < 8; i++) {
-      const x = 30 + i * 64;
-      for (let y = 0; y < 120 + (i % 3) * 30; y += 4) prect(gm, x + (y % 8 ? 0 : 1), y, 2, 3, "#3a1208");
-      prect(gm, x - 6, 120 + (i % 3) * 30, 14, 8, "#3a1208");
+      const x = 30 + i * 64 + (seeded ? Math.floor(hash2(i, 3, ls) * 8) : 0);
+      // chain drop length varies per level; unseeded it is the historic (i % 3) step
+      const drop = seeded ? 120 + Math.floor(hash2(i, 4, ls) * 60) : 120 + (i % 3) * 30;
+      for (let y = 0; y < drop; y += 4) prect(gm, x + (y % 8 ? 0 : 1), y, 2, 3, "#3a1208");
+      prect(gm, x - 6, drop, 14, 8, "#3a1208");
     }
     for (let x = 0; x < LAYER_W; x++) {
-      const h = 18 + Math.sin(x * 0.07) * 6 + Math.sin(x * 0.23) * 3;
+      const h = 18 + Math.sin(x * 0.07) * 6 + Math.sin(x * 0.23) * 3 + (seeded ? ls % 7 : 0);
       prect(gn, x, VIEW_H - h, 1, h, "#1c0503");
     }
   } else if (name === "core") {
@@ -138,18 +169,34 @@ export function buildBackground(themeId) {
       for (let a = 0; a < Math.PI * 2; a += 0.01) {
         const x = 256 + Math.cos(a) * r * 1.6;
         const y = 135 + Math.sin(a) * r * 0.35;
-        if (hash2(Math.floor(a * 100), r, 5) < 0.12) prect(gs, x, y, 1, 1, r % 9 === 0 ? "#ff4fd8" : "#5a2a9a");
+        if (hash2(Math.floor(a * 100), r, S(5)) < 0.12) prect(gs, x, y, 1, 1, r % 9 === 0 ? "#ff4fd8" : "#5a2a9a");
       }
     }
     for (let i = 0; i < 18; i++) {
-      const x = Math.floor(hash2(i, 0, 81) * LAYER_W);
-      const y = Math.floor(hash2(i, 1, 81) * VIEW_H);
-      const s = 4 + Math.floor(hash2(i, 2, 81) * 10);
+      const x = Math.floor(hash2(i, 0, S(81)) * LAYER_W);
+      const y = Math.floor(hash2(i, 1, S(81)) * VIEW_H);
+      const s = 4 + Math.floor(hash2(i, 2, S(81)) * 10);
       for (let k = 0; k < s; k++) prect(i % 2 ? gf : gm, x - k / 2, y + k, k + 1, 1, i % 2 ? "#1a1236" : "#2a1b4d");
     }
   }
   layers.push({ canvas: far, k: 0.12 }, { canvas: mid, k: 0.3 }, { canvas: near, k: 0.55 });
-  return { sky, layers, theme: T };
+  // Per-level atmosphere (seeded only): a fog band in the theme's fog
+  // colour at a level-specific height, and a level-specific ambient
+  // weather density for the particle weather. The plain backdrop
+  // carries neither — null keeps the menu / world-map / Endless path
+  // exactly as before, and the lab's scanline has no particle count
+  // to vary, so its weatherCount stays null even when seeded.
+  const fogBand = seeded
+    ? { y: Math.floor(VIEW_H * (0.3 + hash2(ls, 0, 0) * 0.35)), h: 16 + Math.floor(hash2(ls, 1, 0) * 32) }
+    : null;
+  const weatherCount = !seeded
+    ? null
+    : name === "city" || name === "endless"
+      ? 44 + Math.floor(hash2(ls, 2, 0) * 32)
+      : name === "inferno" || name === "collapse" || name === "core"
+        ? 30 + Math.floor(hash2(ls, 3, 0) * 24)
+        : null;
+  return { sky, layers, theme: T, fogBand, weatherCount };
 }
 
 /** 16x16 base textures (4 variants) for solid ground in a theme. */

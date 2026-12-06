@@ -1,10 +1,11 @@
 import { h } from "./dom.js";
 import { WORLDS, LEVELS, levelsOfWorld, getLevel } from "../levels/levelManager.js";
+import { TRIAL_LEVELS as TRIAL_DEFS } from "../levels/trials.js";
 import { ACTIONS, ACTION_LABELS, keyLabel, DEFAULT_BINDINGS } from "../input/input.js";
 import { formatTime } from "../render/renderer.js";
 import { MAP_NODES } from "../render/worldmap.js";
 import { CACHE_ITEMS, CACHE_SLOTS, CHIP_LORE, MASTERY_GOALS, PAR_TIMES, masteryFor, masteryTotal, loreFor } from "../meta.js";
-import { medalThresholds, RUSH_LEVELS, todayKey } from "../modes.js";
+import { medalThresholds, RUSH_LEVELS, PRACTICE_LEVELS, practiceUnlocked, TRIAL_LEVELS, trialsUnlocked, trialPar, echoMedalThresholds, todayKey } from "../modes.js";
 
 /*
  * Menu screens. Each builder returns { el, back? } where `back` is what ESC does on that screen.
@@ -42,7 +43,16 @@ export function mainMenu(game) {
         h("button", { onclick: () => game.show("credits") }, "CREDITS")
       ),
       game.save.persistent ? null : h("div", { class: "small", style: { color: "#ffcc33" } }, "Storage is unavailable — progress will last only for this session."),
-      game.save.recovered ? h("div", { class: "small", style: { color: "#ffcc33" } }, "Your save data was unreadable and has been reset.") : null,
+      game.save.recovered
+        ? h(
+            "div",
+            { class: "small", style: { color: "#ffcc33" } },
+            // Round 3, Slice R3-4: say what actually happened — a backup
+            // restore kept the player's progress, a both-copies-bad load
+            // reset it.
+            game.save.recoveredFromBackup ? "Your save was recovered from backup." : "Your save data was unreadable and has been reset."
+          )
+        : null,
       h("div", { class: "small" }, `v1.0 · ${save.progress.chips.length} data chips found · ◆ ${game.save.crystalBalance()} crystals banked · ${save.meta.stamps.length}/15 S-stamps`)
     ),
   };
@@ -216,9 +226,10 @@ export function endlessMenu(game) {
 }
 
 /*
- * Modes hub (Evolution Pass 6, §7): Time Trial, Boss Rush and the Daily
- * Endless live here. The modes reuse the story scenes untouched — they are
- * new ways to replay what exists, not new balance.
+ * Modes hub (Evolution Pass 6, §7): Time Trial, Boss Rush, Boss Training
+ * (Round 3, Slice R3-3) and the Daily Endless live here. The modes reuse
+ * the story scenes untouched — they are new ways to replay what exists,
+ * not new balance.
  */
 export function modesScreen(game) {
   const M = game.save.data.modes;
@@ -226,6 +237,11 @@ export function modesScreen(game) {
   const golds = Object.values(M.trial).filter((t) => t.medal === "gold").length;
   const storyDone = game.save.data.progress.storyComplete;
   const ngTotal = Object.values(M.ngplus.clears).reduce((a, b) => a + b, 0);
+  const pracUnlocked = PRACTICE_LEVELS.filter((id) => practiceUnlocked(game.save.data.progress, id)).length;
+  const pracBests = PRACTICE_LEVELS.map((id) => M.practice[id]?.best).filter(Boolean);
+  const echoUnlocked = trialsUnlocked(game.save.data.progress);
+  const echoBests = TRIAL_LEVELS.map((id) => M.echo[id]?.best).filter(Boolean);
+  const echoClears = TRIAL_LEVELS.reduce((a, id) => a + (M.echo[id]?.clears || 0), 0);
   return {
     el: h(
       "div",
@@ -237,10 +253,14 @@ export function modesScreen(game) {
         { class: "menu" },
         h("button", { onclick: () => game.show("trial") }, "TIME TRIAL"),
         h("button", { onclick: () => game.startBossRush() }, "BOSS RUSH"),
+        h("button", { onclick: () => game.show("practice") }, "BOSS TRAINING"),
+        echoUnlocked ? h("button", { onclick: () => game.show("echo") }, "ECHO TRIALS") : null,
         h("button", { onclick: () => game.show("endless") }, "DAILY ENDLESS"),
         storyDone ? h("button", { onclick: () => game.show("ngplus") }, "OVERDRIVE — NG+") : null
       ),
       h("div", { class: "small" }, `Trial medals: ${medals} earned (${golds} gold) · Boss Rush: ${M.rush.clears ? `cleared ${M.rush.clears}× · best ${formatTime(M.rush.bestTime)}` : "never cleared"}`),
+      h("div", { class: "small" }, `Boss Training: ${pracUnlocked}/3 bosses unlocked${pracBests.length ? ` · fastest clear ${formatTime(Math.min(...pracBests))}` : ""}`),
+      h("div", { class: "small" }, echoUnlocked ? `Echo Trials: ${echoClears ? `${echoClears} clears · fastest ${formatTime(Math.min(...echoBests))}` : "unlocked — three gauntlets, no new tricks"}` : "Echo Trials unlock when the story is complete."),
       h("div", { class: "small" }, storyDone ? `Overdrive: ${ngTotal ? `${ngTotal} level clears at NG+ tempo` : "unlocked — the story again, full kit, hazards +25%"}` : "Overdrive (NG+) unlocks when the story is complete."),
       h("div", { class: "menu row" }, h("button", { onclick: () => game.show("main") }, "BACK"))
     ),
@@ -405,6 +425,171 @@ export function rushOverScreen(game, data) {
   };
 }
 
+/*
+ * Boss Training (Round 3, Slice R3-3): standalone refights of the three
+ * bosses. Each entry unlocks once its story level is completed — locked
+ * rows say so and cannot be launched. A clear banks only the practice
+ * record (best time per boss); story progress, ranks and mastery are
+ * never touched, and Assist never applies here.
+ */
+export function practiceScreen(game) {
+  const P = game.save.data.progress;
+  const R = game.save.data.modes.practice;
+  const list = h("div", { class: "cache" });
+  for (const id of PRACTICE_LEVELS) {
+    const def = getLevel(id);
+    const unlocked = practiceUnlocked(P, id);
+    const rec = R[id];
+    list.append(
+      h(
+        "div",
+        { class: "cache-row" },
+        h(
+          "div",
+          { class: "cache-info" },
+          h("div", {}, `${def.id} ${def.name}`),
+          h("div", { class: "small" }, unlocked ? (rec ? `BEST ${formatTime(rec.best)} · CLEARED ${rec.clears}×` : "NOT CLEARED IN TRAINING YET") : `LOCKED — CLEAR ${def.id} IN STORY MODE`)
+        ),
+        unlocked ? h("button", { onclick: () => game.startPractice(id) }, "FIGHT") : h("button", { disabled: true }, "LOCKED")
+      )
+    );
+  }
+  return {
+    el: h(
+      "div",
+      { class: "screen solid" },
+      h("h2", {}, "BOSS TRAINING"),
+      h("div", { class: "small" }, "Refight any boss you have already beaten in Story — one fight, fresh HP, the kit you had at that point in the game. Best times are recorded here only; story progress is untouched, and Assist never applies."),
+      h("div", { class: "panel scroll" }, list),
+      h("div", { class: "menu row" }, h("button", { onclick: () => game.show("modes") }, "BACK"))
+    ),
+    back: () => game.show("modes"),
+  };
+}
+
+export function practiceResultsScreen(game, r) {
+  const def = getLevel(r.levelId);
+  return {
+    el: h(
+      "div",
+      { class: "screen dim" },
+      h("h2", {}, "TRAINING CLEAR"),
+      h("div", { class: "small" }, `${def.id} ${def.name} — one fight, fresh HP`),
+      r.isBest ? h("div", { class: "small", style: { color: "#ffcc33" } }, "NEW BEST TIME") : null,
+      h(
+        "div",
+        { class: "stats" },
+        h("span", {}, "CLEAR TIME"),
+        h("span", {}, formatTime(r.time)),
+        h("span", {}, "BEST TIME"),
+        h("span", {}, formatTime(r.best)),
+        h("span", {}, "CLEARS"),
+        h("span", {}, `${r.clears}×`)
+      ),
+      h("div", { class: "menu row" }, h("button", { onclick: () => game.startPractice(r.levelId) }, "FIGHT AGAIN"), h("button", { onclick: () => game.show("practice") }, "TRAINING"), h("button", { onclick: () => game.show("modes") }, "MODES"))
+    ),
+    back: () => game.show("practice"),
+  };
+}
+
+export function practiceOverScreen(game, data) {
+  const def = getLevel(data.levelId);
+  return {
+    el: h(
+      "div",
+      { class: "screen dim" },
+      h("h2", {}, "TRAINING FAILED"),
+      h("div", { class: "small" }, `${def.id} ${def.name} still stands. No time recorded — the fight is the practice.`),
+      h(
+        "div",
+        { class: "stats" },
+        h("span", {}, "TIME SURVIVED"),
+        h("span", {}, formatTime(data.time))
+      ),
+      h("div", { class: "menu row" }, h("button", { onclick: () => game.startPractice(data.levelId) }, "TRY AGAIN"), h("button", { onclick: () => game.show("practice") }, "TRAINING"), h("button", { onclick: () => game.show("modes") }, "MODES"))
+    ),
+    back: () => game.show("practice"),
+  };
+}
+
+/*
+ * ECHO TRIALS (Round 3, Slice R3-6): a post-story gauntlet pack — three
+ * short, dense challenge levels built only from existing tiles, hazards,
+ * enemies and mechanics. One gate for the whole track (story complete);
+ * each row shows the par and the saved best time, and a clear banks only
+ * the trial record (best time + clears) — story progress, ranks and
+ * mastery are never touched, and Assist never applies.
+ */
+const TRIAL_BLURBS = {
+  "T-1": "FLIP-PRECISION — barriers, slalom, anomaly, zero-g. No enemies.",
+  "T-2": "HAZARD-TEMPO — blink bridge, collapse bridge, electric, lava.",
+  "T-3": "COMBAT-ARENA — three arenas, six hostiles, one guardian.",
+};
+
+export function echoScreen(game) {
+  const R = game.save.data.modes.echo;
+  const list = h("div", { class: "cache" });
+  for (const def of TRIAL_DEFS) {
+    const rec = R[def.id];
+    const th = echoMedalThresholds(def.id);
+    list.append(
+      h(
+        "div",
+        { class: "cache-row" },
+        h(
+          "div",
+          { class: "cache-info" },
+          h("div", {}, `${def.id} ${def.name}`),
+          h("div", { class: "small" }, TRIAL_BLURBS[def.id]),
+          h("div", { class: "small" }, rec ? `BEST ${formatTime(rec.best)} · CLEARED ${rec.clears}× · PAR ${formatTime(th.gold)}` : `NOT CLEARED YET · PAR ${formatTime(th.gold)} · GOLD ${formatTime(th.gold)} · SILVER ${formatTime(th.silver)} · BRONZE ${formatTime(th.bronze)}`)
+        ),
+        h("button", { onclick: () => game.startEchoTrial(def.id) }, "RUN IT")
+      )
+    );
+  }
+  return {
+    el: h(
+      "div",
+      { class: "screen solid" },
+      h("h2", {}, "ECHO TRIALS"),
+      h("div", { class: "small" }, "Three gauntlets for finished players — the full post-story kit, no new tricks, no Assist. Death sends you back to the last checkpoint; the clock keeps your best. Best times are recorded here only; story progress is untouched."),
+      h("div", { class: "panel scroll" }, list),
+      h("div", { class: "menu row" }, h("button", { onclick: () => game.show("modes") }, "BACK"))
+    ),
+    back: () => game.show("modes"),
+  };
+}
+
+export function echoResultsScreen(game, r) {
+  const def = getLevel(r.levelId);
+  return {
+    el: h(
+      "div",
+      { class: "screen dim" },
+      h("h2", {}, "TRIAL CLEAR"),
+      h("div", { class: "small" }, `${def.id} ${def.name} — ECHO TRIALS`),
+      r.medal ? h("div", { class: "bigrank" }, MEDAL_LABEL[r.medal]) : h("div", { class: "bigrank" }, "—"),
+      r.isBest ? h("div", { class: "small", style: { color: "#ffcc33" } }, "NEW BEST TIME") : null,
+      h(
+        "div",
+        { class: "stats" },
+        h("span", {}, "CLEAR TIME"),
+        h("span", {}, formatTime(r.time)),
+        h("span", {}, "BEST TIME"),
+        h("span", {}, formatTime(r.best)),
+        h("span", {}, "PAR"),
+        h("span", {}, formatTime(r.par)),
+        h("span", {}, "DEATHS"),
+        h("span", {}, String(r.deaths)),
+        h("span", {}, "CLEARS"),
+        h("span", {}, `${r.clears}×`)
+      ),
+      h("div", { class: "menu row" }, h("button", { onclick: () => game.startEchoTrial(r.levelId) }, "RUN AGAIN"), h("button", { onclick: () => game.show("echo") }, "TRIALS"), h("button", { onclick: () => game.show("modes") }, "MODES"))
+    ),
+    back: () => game.show("echo"),
+  };
+}
+
 export function rushVictoryScreen(game, data) {
   const R = game.save.data.modes.rush;
   return {
@@ -487,6 +672,64 @@ export function settingsScreen(game, from = "main") {
     render();
     return [h("label", {}, label), wrap, h("span", {})];
   };
+  // Assist controls (Round 3, Slice R3-1): same segmented pattern, but
+  // writing the nested settings.assist block. Values come from the
+  // closed sets in js/assist.js — the buttons below are their only
+  // source, and migrate() re-sanitises on load regardless.
+  const segAssist = (key, label, options) => {
+    const wrap = h("div", { class: "seg" });
+    const render = () => {
+      wrap.innerHTML = "";
+      for (const [v, text] of options)
+        wrap.appendChild(
+          h(
+            "button",
+            {
+              class: S.assist[key] === v ? "on" : "",
+              onclick: () => {
+                S.assist[key] = v;
+                game.applySettings();
+                game.save.save();
+                game.audio.play("uiSelect");
+                render();
+              },
+            },
+            text
+          )
+        );
+    };
+    render();
+    return [h("label", {}, label), wrap, h("span", {})];
+  };
+  // Comfort controls (Round 3, Slice R3-2): same segmented pattern, but
+  // writing the nested settings.comfort block. Values come from the
+  // closed sets in js/comfort.js — the buttons below are their only
+  // source, and migrate() re-sanitises on load regardless.
+  const segComfort = (key, label, options) => {
+    const wrap = h("div", { class: "seg" });
+    const render = () => {
+      wrap.innerHTML = "";
+      for (const [v, text] of options)
+        wrap.appendChild(
+          h(
+            "button",
+            {
+              class: S.comfort[key] === v ? "on" : "",
+              onclick: () => {
+                S.comfort[key] = v;
+                game.applySettings();
+                game.save.save();
+                game.audio.play("uiSelect");
+                render();
+              },
+            },
+            text
+          )
+        );
+    };
+    render();
+    return [h("label", {}, label), wrap, h("span", {})];
+  };
   const confirmBox = h("div", { class: "confirm hidden" }, h("div", {}, "Erase ALL story progress, data chips and Endless records?"), h("div", { class: "small" }, "Settings are kept. This cannot be undone."), h("div", { class: "menu row", style: { marginTop: "6px" } }, h("button", { class: "danger", onclick: () => { game.save.reset(); game.audio.play("uiBack"); game.toast("PROGRESS RESET"); game.show("main"); } }, "YES, ERASE"), h("button", { onclick: () => confirmBox.classList.add("hidden") }, "CANCEL")));
   return {
     el: h(
@@ -506,12 +749,27 @@ export function settingsScreen(game, from = "main") {
           ...seg("screenShake", "Screen shake", [[true, "ON"], [false, "OFF"]]),
           ...seg("graphics", "Graphics", [["high", "HIGH"], ["medium", "MEDIUM"], ["low", "LOW"]]),
           ...seg("touch", "Touch controls", [["auto", "AUTO"], ["on", "ON"], ["off", "OFF"]]),
+          h("label", {}, "COMFORT"),
+          h("span", {}),
+          h("span", {}),
+          ...segComfort("flashing", "Flashing effects", [[true, "ON"], [false, "OFF"]]),
+          ...segComfort("reducedMotion", "Reduced motion", [["auto", "AUTO"], ["on", "ON"], ["off", "OFF"]]),
+          ...segComfort("haptics", "Haptics (touch)", [[true, "ON"], [false, "OFF"]]),
           h("label", {}, "Display"),
           h("div", { class: "seg" }, h("button", { onclick: () => game.toggleFullscreen() }, document.fullscreenElement ? "EXIT FULLSCREEN" : "FULLSCREEN")),
-          h("span", {})
+          h("span", {}),
+          h("label", {}, "ASSIST (STORY)"),
+          h("span", {}),
+          h("span", {}),
+          ...segAssist("speed", "Game speed", [[1, "100%"], [0.85, "85%"], [0.7, "70%"]]),
+          ...segAssist("hearts", "Extra hearts", [[0, "+0"], [2, "+2"], [4, "+4"]]),
+          ...segAssist("flips", "Gravity flips", [[false, "STANDARD"], [true, "INFINITE"]]),
+          ...segAssist("invincible", "Damage", [[false, "STANDARD"], [true, "NO DAMAGE"]])
         )
       ),
       h("div", { class: "small" }, "Graphics: HIGH adds scanlines, distortion and weather; LOW halves particles. If the frame rate drops, quality steps down automatically — picking a setting yourself turns that off."),
+      h("div", { class: "small" }, "Comfort: flashing effects and screen shake follow Reduced motion until you choose each one yourself. Haptics pulse on damage, death, checkpoints and boss phases — touch devices only."),
+      h("div", { class: "small" }, "Assist applies to Story mode only (Time Trial, Boss Rush, Boss Training, Echo Trials, Overdrive and Endless are never assisted). Assisted runs finish levels and unlock progress, but mastery goals and S-stamps are earned in unassisted runs."),
       from === "pause" ? null : h("button", { class: "danger", onclick: () => confirmBox.classList.remove("hidden") }, "RESET PROGRESS"),
       confirmBox,
       h("div", { class: "menu row" }, h("button", { onclick: back }, "BACK"))
@@ -641,7 +899,10 @@ export function resultsScreen(game, r) {
   const next = game.nextLevelId;
   // Mastery goals for this run (Pass 5, §5.4): what this run earned, what
   // the level still offers, and which of them were first-time earns.
-  const runGoals = masteryFor(r);
+  // Assisted runs (Slice R3-1) earn none — the rows below then show only
+  // what earlier unassisted runs banked, and the note under the rank
+  // says why.
+  const runGoals = r.assist ? [] : masteryFor(r);
   const keptGoals = best && Array.isArray(best.mastery) ? best.mastery : [];
   const goalRows = MASTERY_GOALS.filter((g) => g.id !== "crystals" || r.crystalsTotal > 0).filter((g) => g.id !== "chips" || r.chipsTotal > 0);
   return {
@@ -652,6 +913,7 @@ export function resultsScreen(game, r) {
       h("div", { class: "small" }, `${def.id} ${def.name}`),
       h("div", { class: "bigrank" }, r.rank),
       r.stampEarned ? h("div", { class: "small", style: { color: "#ffcc33" } }, "★ FIRST S-RANK — STAMP SEALED ON THE WORLD MAP") : null,
+      r.assist ? h("div", { class: "small", style: { color: "#ffcc33" } }, "ASSISTED RUN — MASTERY AND STAMPS ARE EARNED IN UNASSISTED RUNS") : null,
       h(
         "div",
         { class: "stats" },

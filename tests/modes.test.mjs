@@ -107,14 +107,14 @@ test("two daily Endless scenes with the same date build the same world", () => {
 
 test("default save carries empty mode records and an empty daily board", () => {
   const d = defaultSave();
-  assert.deepEqual(d.modes, { trial: {}, rush: { bestTime: 0, clears: 0 }, ngplus: { clears: {} } });
+  assert.deepEqual(d.modes, { trial: {}, rush: { bestTime: 0, clears: 0 }, ngplus: { clears: {} }, practice: {}, echo: {} });
   assert.deepEqual(d.endless.daily, { date: "", leaderboard: [] });
 });
 
 test("v3 saves without a modes block migrate with defaults (Pass 6 stays v3-safe)", () => {
   const m = migrate({ version: 3, progress: { unlocked: ["1-1", "1-2"] }, stats: { crystals: 40 } });
   assert.equal(m.version, 3);
-  assert.deepEqual(m.modes, { trial: {}, rush: { bestTime: 0, clears: 0 }, ngplus: { clears: {} } });
+  assert.deepEqual(m.modes, { trial: {}, rush: { bestTime: 0, clears: 0 }, ngplus: { clears: {} }, practice: {}, echo: {} });
   assert.deepEqual(m.endless.daily, { date: "", leaderboard: [] });
   assert.deepEqual(m.progress.unlocked, ["1-1", "1-2"], "progress is untouched");
 });

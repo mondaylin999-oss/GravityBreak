@@ -3,6 +3,7 @@ import { WORLD_2 } from "./world2.js";
 import { WORLD_3 } from "./world3.js";
 import { WORLD_4 } from "./world4.js";
 import { WORLD_5 } from "./world5.js";
+import { TRIAL_LEVELS } from "./trials.js";
 
 export const WORLDS = [
   { id: 1, name: "NEON CITY", subtitle: "Rooftop escape", theme: "city" },
@@ -28,7 +29,10 @@ export function abilitiesForLevel(id) {
 }
 
 export function getLevel(id) {
-  return LEVELS.find((l) => l.id === id) || null;
+  // ECHO TRIALS (Round 3, Slice R3-6) resolve here too so scenes and bots
+  // can load them by id — but they are NOT in LEVELS: the story chain
+  // (nextLevelId, levelsOfWorld, the world map) never sees them.
+  return LEVELS.find((l) => l.id === id) || TRIAL_LEVELS.find((l) => l.id === id) || null;
 }
 
 export function nextLevelId(id) {

@@ -6,7 +6,9 @@
  */
 
 import { masteryFor, itemById, defaultItemFor } from "./meta.js";
-import { medalFor, medalRank } from "./modes.js";
+import { medalFor, medalRank, PRACTICE_LEVELS, TRIAL_LEVELS } from "./modes.js";
+import { defaultAssist, sanitizeAssist } from "./assist.js";
+import { defaultComfort, sanitizeComfort } from "./comfort.js";
 
 export const SAVE_KEY = "gravity-break.save";
 export const SAVE_VERSION = 3;
@@ -36,6 +38,15 @@ export function defaultSave() {
       graphics: "high",
       touch: "auto",
       bindings: null,
+      // Evolution Round 3 (Slice R3-1): assist options — opt-in
+      // accessibility levers for Story mode (game speed, extra hearts,
+      // infinite flips, no damage). Default all-off; sanitised by
+      // migrate() through js/assist.js like every other settings field.
+      assist: defaultAssist(),
+      // Evolution Round 3 (Slice R3-2): comfort pack — flashing
+      // effects, reduced-motion override, haptics. Sanitised by
+      // migrate() through js/comfort.js like every other settings field.
+      comfort: defaultComfort(),
     },
     // Evolution Pass 6 (§7): mode records. Trial bests/medals live apart
     // from progress.completed on purpose — a trial run is not a story
@@ -51,6 +62,18 @@ export function defaultSave() {
       // story completion. Added inside schema v3 the same way (migrate
       // rebuilds field by field, so older v3 saves gain the default).
       ngplus: { clears: {} },
+      // Boss Training records (Round 3, Slice R3-3): levelId -> { best,
+      // clears } — best clear time per boss. Like the trial table it lives
+      // apart from progress.completed: a practice clear is a mode record,
+      // never a second story completion. Added inside schema v3 the same
+      // way (migrate rebuilds field by field, so older v3 saves gain it).
+      practice: {},
+      // ECHO TRIALS records (Round 3, Slice R3-6): levelId -> { best,
+      // clears } — best clear time per trial. Same shape and same rule as
+      // practice: a trial clear is a mode record, never a story
+      // completion, so the unlock chain, lastLevel and storyComplete are
+      // never touched by a trial run.
+      echo: {},
     },
     endless: { leaderboard: [], bestScore: 0, bestDistance: 0, runs: 0, daily: { date: "", leaderboard: [] } },
     stats: { deaths: 0, crystals: 0, playTime: 0, kills: 0 },
@@ -122,6 +145,25 @@ export function migrate(raw) {
       if (typeof v === "number" && Number.isFinite(v) && v > 0) ngplusClears[id] = Math.floor(v);
     }
   }
+  // Boss Training records (Round 3, Slice R3-3): kept only for the three
+  // boss levels, and only with a sane best time; anything else a
+  // hand-edited save claims is dropped rather than trusted.
+  const practice = {};
+  if (mo.practice && typeof mo.practice === "object") {
+    for (const [id, v] of Object.entries(mo.practice)) {
+      if (!PRACTICE_LEVELS.includes(id) || !v || typeof v !== "object" || typeof v.best !== "number" || !Number.isFinite(v.best) || v.best <= 0) continue;
+      practice[id] = { best: v.best, clears: typeof v.clears === "number" && Number.isFinite(v.clears) && v.clears > 0 ? Math.floor(v.clears) : 0 };
+    }
+  }
+  // ECHO TRIALS records (Round 3, Slice R3-6): same shape, same rule —
+  // kept only for the three trial levels, only with a sane best time.
+  const echo = {};
+  if (mo.echo && typeof mo.echo === "object") {
+    for (const [id, v] of Object.entries(mo.echo)) {
+      if (!TRIAL_LEVELS.includes(id) || !v || typeof v !== "object" || typeof v.best !== "number" || !Number.isFinite(v.best) || v.best <= 0) continue;
+      echo[id] = { best: v.best, clears: typeof v.clears === "number" && Number.isFinite(v.clears) && v.clears > 0 ? Math.floor(v.clears) : 0 };
+    }
+  }
   const out = {
     version: SAVE_VERSION,
     modes: {
@@ -131,6 +173,8 @@ export function migrate(raw) {
         clears: num(mo.rush?.clears, 0, 0, 1e9),
       },
       ngplus: { clears: ngplusClears },
+      practice,
+      echo,
     },
     meta: {
       spent: num(m.spent, 0, 0, 1e9),
@@ -154,6 +198,8 @@ export function migrate(raw) {
       graphics: ["high", "medium", "low"].includes(st.graphics) ? st.graphics : "high",
       touch: ["auto", "on", "off"].includes(st.touch) ? st.touch : "auto",
       bindings: st.bindings && typeof st.bindings === "object" ? st.bindings : null,
+      assist: sanitizeAssist(st.assist),
+      comfort: sanitizeComfort(st.comfort),
     },
     endless: {
       leaderboard: Array.isArray(e.leaderboard) ? e.leaderboard.filter((r) => r && typeof r.score === "number").slice(0, 10) : [],
@@ -189,6 +235,11 @@ export class SaveManager {
       this.persistent = s.persistent;
     }
     this.recovered = false;
+    // Round 3, Slice R3-4: true only when load() actually restored the
+    // last-good backup (as opposed to starting fresh after both copies
+    // were unreadable) — the menu line can then say "recovered", not
+    // "reset", and the shell toast fires for either recovery.
+    this.recoveredFromBackup = false;
     this.data = this.load();
   }
 
@@ -199,21 +250,64 @@ export class SaveManager {
     } catch {
       text = null;
     }
-    if (!text) return defaultSave();
-    try {
-      return migrate(JSON.parse(text));
-    } catch {
-      // corrupted: keep a copy for debugging, start fresh
+    if (text) {
       try {
-        this.storage.setItem(SAVE_KEY + ".corrupt", text);
-      } catch {}
-      this.recovered = true;
-      return defaultSave();
+        return migrate(JSON.parse(text));
+      } catch {
+        // Main copy unreadable: fall through to the last-good backup.
+      }
     }
+    // Round 3, Slice R3-4: last-good backup. The main copy is missing or
+    // unreadable, so try SAVE_KEY + ".bak" before giving up on the
+    // player's progress.
+    let backup = null;
+    try {
+      backup = this.storage.getItem(SAVE_KEY + ".bak");
+    } catch {
+      backup = null;
+    }
+    if (backup) {
+      try {
+        this.recovered = true;
+        this.recoveredFromBackup = true;
+        return migrate(JSON.parse(backup));
+      } catch {
+        // Backup unreadable too: fall through to the fresh start below.
+        this.recovered = false;
+        this.recoveredFromBackup = false;
+      }
+    }
+    if (!text) return defaultSave();
+    // Both copies unreadable: keep a copy of the bad main payload for
+    // debugging, start fresh.
+    try {
+      this.storage.setItem(SAVE_KEY + ".corrupt", text);
+    } catch {}
+    this.recovered = true;
+    return defaultSave();
   }
 
   save() {
     try {
+      // Round 3, Slice R3-4: keep a last-good backup — copy the currently
+      // stored payload to SAVE_KEY + ".bak" first, but only if it still
+      // parses, so an unparseable stored payload never overwrites the
+      // good backup. The backup is a separate localStorage key, not a
+      // schema field, so the save schema stays v3.
+      let current = null;
+      try {
+        current = this.storage.getItem(SAVE_KEY);
+      } catch {
+        current = null;
+      }
+      if (current) {
+        try {
+          JSON.parse(current);
+          this.storage.setItem(SAVE_KEY + ".bak", current);
+        } catch {
+          // Stored payload unreadable: leave the backup alone.
+        }
+      }
       this.storage.setItem(SAVE_KEY, JSON.stringify(this.data));
       return true;
     } catch {
@@ -239,7 +333,12 @@ export class SaveManager {
     // Mastery goals (§5.4): union of every goal ever earned on this level;
     // only the ones this run added are reported back as new.
     const prevMastery = Array.isArray(prev?.mastery) ? prev.mastery : [];
-    const earned = masteryFor(results);
+    // Assist integrity (Round 3, Slice R3-1): an assisted run still
+    // completes the level — unlock, chips, crystals and stats below all
+    // record — but mastery goals are the unassisted challenge record, so
+    // an assisted run earns none. The stored union is left untouched, so
+    // a later unassisted run can still earn every goal.
+    const earned = results.assist ? [] : masteryFor(results);
     const newMastery = earned.filter((g) => !prevMastery.includes(g));
     P.completed[results.levelId] = {
       bestTime: prev ? Math.min(prev.bestTime, results.time) : results.time,
@@ -250,8 +349,10 @@ export class SaveManager {
       mastery: [...new Set([...prevMastery, ...earned])],
     };
     // S-rank stamp (§5.2): the first S on a level stamps it on the world map.
+    // Assisted runs are excluded (Slice R3-1): the stamp certifies an
+    // unassisted S, and an assisted S must not seal it early.
     let stampEarned = false;
-    if (results.rank === "S" && !this.data.meta.stamps.includes(results.levelId)) {
+    if (!results.assist && results.rank === "S" && !this.data.meta.stamps.includes(results.levelId)) {
       this.data.meta.stamps.push(results.levelId);
       stampEarned = true;
     }
@@ -365,6 +466,38 @@ export class SaveManager {
     R.clears++;
     this.save();
     return { isBest, clears: R.clears };
+  }
+
+  /** Records a cleared Boss Training fight (Round 3, Slice R3-3). Keeps
+   *  the best clear time per boss and counts clears; a non-positive or
+   *  non-finite time records nothing. Returns whether it set a new best
+   *  time, the boss's best time and its clear count. */
+  recordPractice(levelId, time) {
+    const P = this.data.modes.practice;
+    const prev = P[levelId] || null;
+    if (typeof time !== "number" || !Number.isFinite(time) || time <= 0) {
+      return { isBest: false, best: prev?.best ?? 0, clears: prev?.clears ?? 0 };
+    }
+    const isBest = !prev || time < prev.best;
+    P[levelId] = { best: isBest ? time : prev.best, clears: (prev?.clears || 0) + 1 };
+    this.save();
+    return { isBest, best: P[levelId].best, clears: P[levelId].clears };
+  }
+
+  /** Records a cleared ECHO TRIAL (Round 3, Slice R3-6). Same shape as
+   *  recordPractice: best clear time per trial, clear count; a
+   *  non-positive or non-finite time records nothing. Story bookkeeping
+   *  is never touched — the caller routes here instead of completeLevel. */
+  recordEchoTrial(levelId, time) {
+    const E = this.data.modes.echo;
+    const prev = E[levelId] || null;
+    if (typeof time !== "number" || !Number.isFinite(time) || time <= 0) {
+      return { isBest: false, best: prev?.best ?? 0, clears: prev?.clears ?? 0 };
+    }
+    const isBest = !prev || time < prev.best;
+    E[levelId] = { best: isBest ? time : prev.best, clears: (prev?.clears || 0) + 1 };
+    this.save();
+    return { isBest, best: E[levelId].best, clears: E[levelId].clears };
   }
 
   /** Today's daily-board entries (empty when the stored board is stale). */

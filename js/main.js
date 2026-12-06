@@ -1,19 +1,20 @@
 import { FIXED_DT, VIEW_W, VIEW_H } from "./config.js";
 import { AdaptiveQuality } from "./engine/quality.js";
 import { GameScene } from "./game/scene.js";
-import { Renderer } from "./render/renderer.js";
+import { Renderer, formatTime } from "./render/renderer.js";
 import { AudioSystem, musicIntensity } from "./audio/audio.js";
 import { Input, keyLabel, swapKeyNames } from "./input/input.js";
 import { TouchPressTracker } from "./input/touchButtons.js";
 import { TouchStick } from "./input/touchStick.js";
 import { SaveManager } from "./save.js";
+import { effectiveReducedMotion, effectiveToggle, hapticFor, tryVibrate } from "./comfort.js";
 import { getLevel, nextLevelId, WORLDS, levelsOfWorld } from "./levels/levelManager.js";
 import * as Screens from "./ui/screens.js";
 import { drawWorldMap, pathBetween, MAP_NODES } from "./render/worldmap.js";
 import { parseLevel } from "./levels/format.js";
 import { LEVELS } from "./levels/levelManager.js";
 import { PAR_TIMES } from "./meta.js";
-import { RUSH_LEVELS, RUSH_REFILL, rushNext, dailySeedFor, todayKey } from "./modes.js";
+import { RUSH_LEVELS, RUSH_REFILL, rushNext, dailySeedFor, todayKey, trialPar, echoMedalFor } from "./modes.js";
 
 /*
  * Game shell: owns the loop, the current scene, menus, dialogue and persistence.
@@ -42,6 +43,9 @@ class Game {
     this.dialogEl = document.getElementById("dialog");
     this.touchEl = document.getElementById("touch");
     this.save = new SaveManager();
+    // Round 3, Slice R3-4: the SAVE RECOVERED toast fires once, the first
+    // time the player enters gameplay after a recovery (see beginPlay).
+    this.recoveredToastShown = false;
     this.audio = new AudioSystem();
     this.input = new Input(window);
     if (this.save.data.settings.bindings) this.input.setBindings(this.save.data.settings.bindings);
@@ -65,14 +69,21 @@ class Game {
     // from the boot-time / unrelated-settings calls.
     this.adaptive = new AdaptiveQuality(this.save.data.settings.graphics);
     this.lastUserGraphics = this.save.data.settings.graphics;
-    // Reduced motion: if the OS asks for it, screen shake defaults OFF
-    // until the player picks a shake setting themselves in Settings.
-    // `lastUserShake` mirrors the adaptive-quality pattern above: a
-    // change to the saved value seen by applySettings() is an explicit
-    // choice and is always respected (see effectiveShake()).
+    // Reduced motion: if the OS asks for it, screen shake and flashing
+    // effects default OFF until the player picks each one themselves in
+    // Settings. `lastUserShake` mirrors the adaptive-quality pattern
+    // above: a change to the saved value seen by applySettings() is an
+    // explicit choice and is always respected (see effectiveShake()).
+    // The in-game override (Slice R3-2, settings.comfort.reducedMotion)
+    // can force reduced motion ON or OFF outright; AUTO defers to this
+    // OS query. The flashing-effects toggle has its own identical
+    // tracking (`lastUserFlash` / `fxChosen`), so shake and flashes are
+    // no longer welded together.
     this.reducedMotion = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
     this.lastUserShake = this.save.data.settings.screenShake;
     this.shakeChosen = false;
+    this.lastUserFlash = this.save.data.settings.comfort.flashing;
+    this.fxChosen = false;
     // Graphics-quality particle multiplier; applyEffects() combines it
     // with the reduced-flash multiplier (Fix Pass 10).
     this.particleScale = 1;
@@ -123,33 +134,51 @@ class Game {
   }
 
   /**
-   * Screen shake actually in force. With an OS reduced-motion
-   * preference, shake defaults OFF; an explicit Settings choice (ON or
-   * OFF) is always respected. The saved setting itself is never
-   * rewritten, so turning reduced motion off at OS level restores it.
+   * Reduced motion actually in force (Slice R3-2): the Settings
+   * override wins outright — ON forces it, OFF forces full effects —
+   * and AUTO defers to the OS `prefers-reduced-motion` query.
+   */
+  effectiveReducedMotion() {
+    return effectiveReducedMotion(this.reducedMotion, this.save.data.settings.comfort.reducedMotion);
+  }
+
+  /**
+   * Screen shake actually in force. With reduced motion in force, shake
+   * defaults OFF; an explicit Settings choice (ON or OFF) is always
+   * respected. The saved setting itself is never rewritten, so turning
+   * reduced motion off at OS level restores it.
    */
   effectiveShake() {
-    if (this.shakeChosen || !this.reducedMotion) return this.save.data.settings.screenShake;
-    return false;
+    return effectiveToggle({ reduced: this.effectiveReducedMotion(), chosen: this.shakeChosen, saved: this.save.data.settings.screenShake });
   }
 
   /**
    * Canvas effects actually in force (Fix Pass 10 — completes the
    * Pass 7 reduced-motion coverage, which handled CSS animation and
-   * screen shake but not the canvas effects). The decision is the
-   * shake decision: the Settings shake control is the effects switch
-   * the game has, so an explicit choice there (ON or OFF) is respected
-   * over the OS preference, and with no explicit choice an OS
-   * reduced-motion preference turns the heavy effects down. When this
-   * is false the renderer skips the gravity distortion, damps its
-   * full-screen flashes/strobes, and particle bursts spawn at
+   * screen shake but not the canvas effects). Slice R3-2 decouples this
+   * from the shake decision: the Settings flashing-effects control is
+   * the effects switch now, with its own explicit-choice tracking, so a
+   * player can keep shake but damp flashes, or vice versa. With no
+   * explicit choice, reduced motion in force turns the heavy effects
+   * down. When this is false the renderer skips the gravity distortion,
+   * damps its full-screen flashes/strobes, and particle bursts spawn at
    * REDUCED_FX_PARTICLE_SCALE. Small, information-bearing telegraphs
    * (electric-tile warning flicker, player i-frame blink, anomaly
    * warning) are NOT damped — removing them would remove gameplay
    * information, not just decoration.
    */
   effectiveEffects() {
-    return this.effectiveShake();
+    return effectiveToggle({ reduced: this.effectiveReducedMotion(), chosen: this.fxChosen, saved: this.save.data.settings.comfort.flashing });
+  }
+
+  /**
+   * Haptics (Slice R3-2): the shell's only vibration call. Touch
+   * devices only, and only while the setting is ON; the simulation
+   * never vibrates. Delegates the guard to js/comfort.js so the
+   * decision is unit-testable without a DOM.
+   */
+  vibrate(pattern) {
+    return tryVibrate(typeof navigator !== "undefined" ? navigator : null, { enabled: this.save.data.settings.comfort.haptics, isTouch: this.isTouch }, pattern);
   }
 
   /** Push the effective-effects decision to the renderer and scene. */
@@ -184,9 +213,17 @@ class Game {
       this.lastUserShake = S.screenShake;
       this.shakeChosen = true;
     }
+    // The flashing-effects choice is tracked the same way, independently
+    // of shake (Slice R3-2): picking it opts out of the reduced-motion
+    // default for effects only.
+    if (S.comfort.flashing !== this.lastUserFlash) {
+      this.lastUserFlash = S.comfort.flashing;
+      this.fxChosen = true;
+    }
     if (this.scene) this.scene.settings.screenShake = this.effectiveShake();
-    // The shake choice above is also the effects override, so re-push
-    // the effects decision after it has been updated.
+    // The reduced-motion override may have changed too (it is read live
+    // by effectiveReducedMotion), so re-push the effects decision after
+    // the choices above have been updated.
     this.applyEffects();
     this.applyCosmetics();
     this.updateTouchVisibility();
@@ -431,6 +468,11 @@ class Game {
       trialResults: Screens.trialResultsScreen,
       rushOver: Screens.rushOverScreen,
       rushVictory: Screens.rushVictoryScreen,
+      practice: Screens.practiceScreen,
+      practiceResults: Screens.practiceResultsScreen,
+      practiceOver: Screens.practiceOverScreen,
+      echo: Screens.echoScreen,
+      echoResults: Screens.echoResultsScreen,
       cache: Screens.cacheScreen,
       chips: Screens.chipReaderScreen,
       settings: Screens.settingsScreen,
@@ -442,7 +484,7 @@ class Game {
       victory: Screens.victoryScreen,
     };
     const fromPause = arg === "pause";
-    const RESULTS_SCREENS = ["results", "gameOver", "trialResults", "rushOver", "rushVictory"];
+    const RESULTS_SCREENS = ["results", "gameOver", "trialResults", "rushOver", "rushVictory", "practiceResults", "practiceOver", "echoResults"];
     if (name !== "boot" && name !== "pause" && !fromPause && !RESULTS_SCREENS.includes(name)) {
       if (this.state !== "menu") {
         this.state = "menu";
@@ -599,7 +641,11 @@ class Game {
     this.sceneKind = "story";
     this.levelId = id;
     this.nextLevelId = nextLevelId(id);
-    this.scene = new GameScene({ levelId: id, settings: { screenShake: this.effectiveShake() }, knownChips: this.save.data.progress.chips });
+    // Assist (Round 3, Slice R3-1) is passed ONLY here: the trial, rush,
+    // practice, NG+, echo-trial and endless constructions below deliberately
+    // omit it, so their records and leaderboards are unassisted by
+    // construction.
+    this.scene = new GameScene({ levelId: id, settings: { screenShake: this.effectiveShake() }, knownChips: this.save.data.progress.chips, assist: this.save.data.settings.assist });
     this.applySettings();
     this.hideScreens();
     this.audio.playMusic(def.boss ? "boss" : MUSIC_FOR_WORLD[def.world]);
@@ -699,8 +745,62 @@ class Game {
     this.beginPlay();
   }
 
+  /** Boss Training (Round 3, Slice R3-3): a standalone refight of a
+   *  defeated boss — the level's own scene with the kit for that point in
+   *  the game and a fresh HP pool, no life pool, no sequence. Unlocked by
+   *  completing the boss's story level (the screen enforces it; this guard
+   *  is the second line). Assist is deliberately NOT passed: practice is
+   *  a mode, and modes are never assisted. No intro cutscene — straight
+   *  to the fight, like a trial. */
+  startPractice(id) {
+    const def = getLevel(id);
+    if (!def || !def.boss || !this.save.data.progress.completed[id]) return;
+    this.sceneKind = "practice";
+    this.levelId = id;
+    this.nextLevelId = null;
+    const best = this.save.data.modes.practice[id]?.best ?? 0;
+    this.scene = new GameScene({ levelId: id, practice: { levelId: id, best }, settings: { screenShake: this.effectiveShake() }, knownChips: this.save.data.progress.chips });
+    this.applySettings();
+    this.hideScreens();
+    this.audio.playMusic("boss");
+    this.renderer.showBanner("BOSS TRAINING", `${id} ${def.name}${best ? ` · BEST ${formatTime(best)}` : ""}`, 2.5);
+    this.beginPlay();
+  }
+
+  /** ECHO TRIALS (Round 3, Slice R3-6): a post-story gauntlet level —
+   *  the level's own scene with the full post-story kit and max HP (the
+   *  kit abilitiesForLevel/maxHpForLevel accumulate for a trial id), no
+   *  intro cutscene, death respawns at checkpoints like Story. Unlocked
+   *  by completing the story (the screen enforces it; this guard is the
+   *  second line). Assist is deliberately NOT passed: trials are a mode,
+   *  and modes are never assisted. */
+  startEchoTrial(id) {
+    const def = getLevel(id);
+    if (!def || !def.id.startsWith("T-") || !this.save.data.progress.storyComplete) return;
+    this.sceneKind = "echo";
+    this.levelId = id;
+    this.nextLevelId = null;
+    const best = this.save.data.modes.echo[id]?.best ?? 0;
+    this.scene = new GameScene({ levelId: id, echo: { levelId: id, best }, settings: { screenShake: this.effectiveShake() }, knownChips: this.save.data.progress.chips });
+    this.applySettings();
+    this.hideScreens();
+    this.audio.playMusic(MUSIC_FOR_WORLD[def.world]);
+    this.renderer.showBanner("ECHO TRIAL", `${id} ${def.name}${best ? ` · BEST ${formatTime(best)}` : ` · PAR ${formatTime(trialPar(id))}`}`, 2.5);
+    this.beginPlay();
+  }
+
   beginPlay(fresh = true) {
     if (this.scene && fresh) this.audio.play(this.scene.boss ? "bossIntro" : "levelStart");
+    // Round 3, Slice R3-4: surface a one-time SAVE RECOVERED toast the
+    // first time the player enters gameplay after a save recovery.
+    // Toasts only render in-scene (Renderer.drawHud), so firing this at
+    // boot() would age out unseen behind the DOM menu; beginPlay is the
+    // single funnel every mode enters through, and resume() passes
+    // fresh=false, so the toast fires exactly once per session.
+    if (fresh && this.save.recovered && !this.recoveredToastShown) {
+      this.recoveredToastShown = true;
+      this.toast("SAVE RECOVERED");
+    }
     this.state = "playing";
     this.acc = 0;
     this.input.clear();
@@ -726,6 +826,8 @@ class Game {
     if (this.sceneKind === "trial") this.startTrial(this.levelId);
     else if (this.sceneKind === "ngplus") this.startNgPlus(this.levelId);
     else if (this.sceneKind === "rush") this.startBossRush();
+    else if (this.sceneKind === "practice") this.startPractice(this.levelId);
+    else if (this.sceneKind === "echo") this.startEchoTrial(this.levelId);
     else if (this.scene?.endless) this.startEndless(!!this.scene.dailySeed);
     else this.startLevel(this.levelId);
   }
@@ -734,6 +836,8 @@ class Game {
     this.scene = null;
     if (this.sceneKind === "ngplus") this.show("ngplus");
     else if (this.sceneKind === "rush") this.show("modes");
+    else if (this.sceneKind === "practice") this.show("practice");
+    else if (this.sceneKind === "echo") this.show("echo");
     else if (this.sceneKind === "endless") this.show("endless");
     else this.show("story");
   }
@@ -817,6 +921,11 @@ class Game {
     for (const name of s.sfxQueue) {
       this.audio.play(name);
       if (name === "gravity") this.renderer.gravityRipple(s.player.cx, s.player.cy);
+      // Haptics (Slice R3-2): damage, death, checkpoint and boss-phase
+      // sounds each carry a pulse on touch devices. The shell owns the
+      // call — the sim only queues the sound name, as before.
+      const pulse = hapticFor(name);
+      if (pulse) this.vibrate(pulse);
     }
     s.sfxQueue.length = 0;
     for (const m of s.messages) {
@@ -829,6 +938,11 @@ class Game {
       else if (m.type === "rushOver") {
         const total = (this.rushRun?.totalTime || 0) + m.time;
         setTimeout(() => this.scene && this.show("rushOver", { beaten: m.beaten, time: total }), 700);
+      }
+      else if (m.type === "practiceOver") {
+        // Boss Training (Round 3, Slice R3-3): the fight is lost — no
+        // record, just the time survived and a retry.
+        setTimeout(() => this.scene && this.show("practiceOver", { levelId: m.levelId, time: m.time }), 700);
       }
       else if (m.type === "gameOver") setTimeout(() => this.scene && this.show("gameOver", { score: m.score, distance: m.distance, daily: this.scene?.dailySeed || null }), 700);
     }
@@ -847,8 +961,10 @@ class Game {
 
   onComplete(results) {
     // Mode completions (Pass 6, §7) never touch story bookkeeping: a trial
-    // run records only its trial entry, and a rush completion either
-    // advances the sequence or banks the clear.
+    // run records only its trial entry, a rush completion either advances
+    // the sequence or banks the clear, a practice clear banks only its
+    // practice record (Round 3, Slice R3-3), and an echo-trial clear banks
+    // only its trial record (Round 3, Slice R3-6).
     if (results.trial) {
       const rec = this.save.recordTrial(results.levelId, results.time);
       const target = this.scene?.trial?.target ?? results.time;
@@ -880,6 +996,30 @@ class Game {
           const rec = this.save.recordRush(this.rushRun.totalTime);
           this.show("rushVictory", { time: this.rushRun.totalTime, isBest: rec.isBest });
         }
+      }, 900);
+      return;
+    }
+    if (results.practice) {
+      // Boss Training (Round 3, Slice R3-3): the clear banks only its
+      // practice record — story bookkeeping is never touched, and there
+      // is no outro dialogue or next-level unlock to play.
+      const rec = this.save.recordPractice(results.levelId, results.time);
+      setTimeout(() => {
+        if (!this.scene || this.scene.results !== results) return;
+        this.show("practiceResults", { levelId: results.levelId, time: results.time, isBest: rec.isBest, best: rec.best, clears: rec.clears });
+      }, 900);
+      return;
+    }
+    if (results.echo) {
+      // ECHO TRIALS (Round 3, Slice R3-6): the clear banks only its
+      // trial record — story bookkeeping is never touched, and there is
+      // no outro dialogue or next-level unlock to play. The medal is
+      // judged against the bot-evidenced trial par.
+      const rec = this.save.recordEchoTrial(results.levelId, results.time);
+      const medal = echoMedalFor(results.levelId, results.time);
+      setTimeout(() => {
+        if (!this.scene || this.scene.results !== results) return;
+        this.show("echoResults", { levelId: results.levelId, time: results.time, isBest: rec.isBest, best: rec.best, clears: rec.clears, medal, par: trialPar(results.levelId) });
       }, 900);
       return;
     }
@@ -919,7 +1059,11 @@ class Game {
     if (this.state === "playing" && this.scene) {
       if (this.input.consume("pause")) this.pause();
       else {
-        this.acc += dt;
+        // Assist game speed (Slice R3-1): the accumulator is scaled, so
+        // the 120 Hz simulation and its determinism are untouched — a
+        // slowed scene simply takes fewer steps per real second, and
+        // scene time (rank/par) stays in comparable game-time.
+        this.acc += dt * (this.scene.assist?.speed ?? 1);
         let steps = 0;
         while (this.acc >= FIXED_DT && steps < 14) {
           this.scene.update(FIXED_DT, this.input);

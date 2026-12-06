@@ -1,11 +1,13 @@
 // Dev tool: node tools/check-levels.mjs [levelId] — validates levels and prints reachability maps.
 import { LEVELS, abilitiesForLevel } from "../js/levels/levelManager.js";
+import { TRIAL_LEVELS } from "../js/levels/trials.js";
 import { parseLevel } from "../js/levels/format.js";
 import { checkLevel, analyze } from "../js/levels/validator.js";
 
 const only = process.argv[2];
+const ALL = [...LEVELS, ...TRIAL_LEVELS];
 let bad = 0;
-for (const def of LEVELS) {
+for (const def of ALL) {
   if (only && def.id !== only) continue;
   let lvl;
   try {

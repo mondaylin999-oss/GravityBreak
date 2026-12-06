@@ -188,14 +188,20 @@ test("prefers-reduced-motion disables CSS animation and defaults shake off", () 
   assert.match(block[1], /\.blink \{\s*animation: none/, "blink is disabled");
   const main = readFileSync(new URL("../js/main.js", import.meta.url), "utf8");
   assert.match(main, /matchMedia\("\(prefers-reduced-motion: reduce\)"\)/, "the shell reads the OS preference");
-  assert.match(main, /effectiveShake\(\) \{/, "effective shake is computed in one place");
-  assert.match(main, /if \(this\.shakeChosen \|\| !this\.reducedMotion\) return this\.save\.data\.settings\.screenShake;/, "an explicit Settings choice wins over the default");
+  assert.match(main, /effectiveShake\(\) \{\s*return effectiveToggle\(/, "effective shake is computed through the shared toggle decision");
+  assert.match(main, /chosen: this\.shakeChosen, saved: this\.save\.data\.settings\.screenShake/, "an explicit Settings choice wins over the default");
+  assert.match(main, /effectiveReducedMotion\(\) \{\s*return effectiveReducedMotion\(this\.reducedMotion, this\.save\.data\.settings\.comfort\.reducedMotion\);/, "the override defers to the OS query on AUTO (Slice R3-2)");
   assert.match(main, /settings: \{ screenShake: this\.effectiveShake\(\) \}/, "scenes are created with the effective shake");
 });
 
 test("prefers-reduced-motion also damps the canvas effects (Fix Pass 10)", () => {
   const main = readFileSync(new URL("../js/main.js", import.meta.url), "utf8");
-  assert.match(main, /effectiveEffects\(\) \{\s*return this\.effectiveShake\(\);/, "the effects decision mirrors the shake decision in one place");
+  // Slice R3-2 decouples the effects decision from shake: flashing
+  // effects have their own setting and their own explicit-choice
+  // tracking, sharing only the toggle-decision helper with shake.
+  assert.match(main, /effectiveEffects\(\) \{\s*return effectiveToggle\(/, "the effects decision goes through the shared toggle decision");
+  assert.match(main, /chosen: this\.fxChosen, saved: this\.save\.data\.settings\.comfort\.flashing/, "flashing effects have their own explicit-choice tracking, separate from shake");
+  assert.doesNotMatch(main, /effectiveEffects\(\) \{\s*return this\.effectiveShake\(\);/, "the effects decision no longer mirrors shake");
   assert.match(main, /applyEffects\(\) \{/, "effects are pushed to renderer/scene in one place");
   assert.match(main, /this\.renderer\.reducedFx = !fx;/, "the renderer is told when reduced-flash is in force");
   assert.match(main, /REDUCED_FX_PARTICLE_SCALE = 0\.25/, "particle bursts are scaled down under reduced-flash");

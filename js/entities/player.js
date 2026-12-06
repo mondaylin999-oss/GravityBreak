@@ -54,6 +54,11 @@ export class Player {
     this.grapple = null; // {x, y, len}
     this.flipCooldown = 0;
     this.flipsLeft = 1; // Evolution Pass 2: one gravity flip per airtime (refreshed on surface contact)
+    // Assist levers (Round 3, Slice R3-1): set by the scene from the
+    // player's assist settings; both default off, and every bot builds
+    // its scenes without assist, so the measured game never sees them.
+    this.freeFlips = false; // infinite flips: the budget is never spent
+    this.assistShield = false; // no damage: takeDamage never lands
     this.iframes = 0;
     this.hurtTimer = 0;
     this.dead = false;
@@ -126,7 +131,7 @@ export class Player {
   }
 
   takeDamage(amount, fromX = null, knock = 1) {
-    if (this.invulnerable || amount <= 0) return false;
+    if (this.assistShield || this.invulnerable || amount <= 0) return false;
     this.hp = Math.max(0, this.hp - amount);
     this.iframes = PLAYER.iframes;
     this.hurtTimer = PLAYER.hurtLock;
@@ -289,9 +294,9 @@ export class Player {
     if (!locked && input.pressed("gravity") && this.has("gravity")) {
       const forced = zone && (zone.type === "up" || zone.type === "down" || zone.type === "anomaly");
       if (forced) this.emit("flipDenied");
-      else if (this.flipsLeft <= 0) this.emit("flipDenied");
+      else if (this.flipsLeft <= 0 && !this.freeFlips) this.emit("flipDenied");
       else if (this.flipCooldown <= 0) {
-        this.flipsLeft = 0;
+        if (!this.freeFlips) this.flipsLeft = 0;
         this.gravDir *= -1;
         this.flipCooldown = PHYS.flipCooldown;
         const old = this.g;

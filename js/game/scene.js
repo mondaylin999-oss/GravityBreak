@@ -10,6 +10,7 @@ import { createEnemy } from "./enemies.js";
 import { createBoss } from "./bosses.js";
 import { createHazards, ChaseWall, electricState, ELECTRIC_CYCLE, NGPLUS_HAZARD_FACTOR, ngPlusHazards, scaledElectricCycle } from "./hazards.js";
 import { createRng } from "../engine/rng.js";
+import { sanitizeAssist, assistActive } from "../assist.js";
 
 /*
  * GameScene — all gameplay simulation for one story level or an Endless run.
@@ -67,6 +68,8 @@ export class GameScene {
     // must come back identical.
     this.trial = opts.trial || null; // { target } seconds
     this.rush = opts.rush || null; // { index, carried } — carried = seconds banked
+    this.practice = opts.practice || null; // { levelId, best } — Boss Training single-fight refight (Round 3, Slice R3-3); best is the saved best time, shown by the HUD
+    this.echo = opts.echo || null; // { levelId, best } — ECHO TRIALS gauntlet run (Round 3, Slice R3-6); best is the saved best time, shown by the HUD. Death respawns at checkpoints like Story: a trial is a level, not a one-life fight.
     this.dailySeed = opts.daily || null; // "YYYY-MM-DD" for a daily Endless run
     // NG+ / "Overdrive" (Evolution Pass 10, §7.3): a story replay with the
     // full ability kit and hazards scaled by NGPLUS_HAZARD_FACTOR. Like the
@@ -75,6 +78,14 @@ export class GameScene {
     // evidence that every hazard kind stays survivable at the new tempo.
     this.ngplus = !!opts.ngplus;
     this.electricCycle = this.ngplus ? scaledElectricCycle(NGPLUS_HAZARD_FACTOR) : ELECTRIC_CYCLE;
+    // Assist options (Round 3, Slice R3-1): opt-in accessibility levers,
+    // passed ONLY by the shell's story construction (main.js startLevel).
+    // Sanitised here so any caller gets the closed value sets; an
+    // all-default block collapses to null, and every other construction
+    // (trial / rush / NG+ / endless / all bots) passes nothing, so the
+    // unassisted simulation is untouched by construction.
+    const assistRaw = sanitizeAssist(opts.assist);
+    this.assist = assistActive(assistRaw) ? assistRaw : null;
     this.settings = opts.settings || {};
     this.time = 0;
     this.phase = "play"; // play | dying | complete | failed
@@ -138,7 +149,7 @@ export class GameScene {
     this.map = this.level.map;
     this.theme = def.world;
     const abilities = opts.abilities || (this.ngplus ? ALL_ABILITIES : abilitiesForLevel(id));
-    this.maxHp = opts.maxHp || maxHpForLevel(id);
+    this.maxHp = (opts.maxHp || maxHpForLevel(id)) + (this.assist ? this.assist.hearts : 0);
     this.respawn = { x: this.level.spawn.x, y: this.level.spawn.y, g: 1, index: -1 };
     this.spawnPlayer(abilities);
     // Boss Rush life pool (Pass 6): the HP carried in from the previous
@@ -247,6 +258,10 @@ export class GameScene {
     this.player = new Player(this.respawn.x, this.respawn.y, abilities);
     this.player.maxHp = this.maxHp;
     this.player.hp = this.maxHp;
+    // Assist levers ride on the player (Slice R3-1): respawns re-apply
+    // them, and the endless path (assist always null) keeps both off.
+    this.player.freeFlips = !!this.assist?.flips;
+    this.player.assistShield = !!this.assist?.invincible;
     this.player.gravDir = this.respawn.g;
     this.player.g = this.respawn.g;
     if (old) this.player.energy = Math.max(old.energy, 50);
@@ -331,6 +346,14 @@ export class GameScene {
   killPlayer(cause) {
     const p = this.player;
     if (p.dead || this.phase !== "play") return;
+    // Assist no-damage (Slice R3-1): lava — the only killPlayer caller —
+    // degrades to the spike/fall behaviour: the shield eats the damage
+    // inside hazardReturn and the player warps to the last safe ground
+    // instead of dying.
+    if (this.assist?.invincible) {
+      this.hazardReturn(cause);
+      return;
+    }
     p.die();
     this.deathCause = cause;
   }
@@ -443,6 +466,13 @@ export class GameScene {
         this.phase = "failed";
         this.phaseTime = 0;
         this.message("rushOver", { beaten: this.rush.index, time: this.stats.time });
+      } else if (this.practice) {
+        // Boss Training (Round 3, Slice R3-3) is one fight: death ends
+        // the attempt — no respawn, no record. The shell shows the
+        // training-failed screen with the time survived.
+        this.phase = "failed";
+        this.phaseTime = 0;
+        this.message("practiceOver", { levelId: this.practice.levelId, time: this.stats.time });
       } else this.respawnPlayer();
     }
     this.updateCamera(dt);
@@ -1015,6 +1045,11 @@ export class GameScene {
       trial: !!this.trial,
       rush: !!this.rush,
       ngplus: !!this.ngplus,
+      practice: !!this.practice,
+      echo: !!this.echo,
+      // Assist flag (Slice R3-1): completeLevel records the completion
+      // but withholds mastery goals and the S-stamp from assisted runs.
+      assist: !!this.assist,
     };
     this.message("complete", { results: this.results });
   }

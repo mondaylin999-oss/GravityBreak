@@ -77,10 +77,15 @@ export class Renderer {
     this.quality = q;
   }
 
-  theme(id) {
-    if (!this.bgCache[id]) this.bgCache[id] = buildBackground(id);
+  theme(id, levelId) {
+    // Per-level backdrops (Round 3, Slice R3-5): the cache key is
+    // (theme, level) — two levels of one world get different painted
+    // backdrops, while the plain theme backdrop (no level) keeps its
+    // own entry and is shared by the menu, world map and Endless.
+    const key = levelId ? `${id}:${levelId}` : `${id}`;
+    if (!this.bgCache[key]) this.bgCache[key] = buildBackground(id, levelId);
     if (!this.tileCache[id]) this.tileCache[id] = buildTiles(id);
-    return { bg: this.bgCache[id], tiles: this.tileCache[id] };
+    return { bg: this.bgCache[key], tiles: this.tileCache[id] };
   }
 
   toast(text, time = 2) {
@@ -118,7 +123,11 @@ export class Renderer {
   /* ------------------------------------------------------------------ frame */
   render(scene, opts = {}) {
     const g = this.g;
-    const { bg, tiles } = this.theme(scene.theme);
+    // Per-level backdrop (Round 3, Slice R3-5): story / trial / rush /
+    // practice scenes paint their level's backdrop; Endless keeps the
+    // plain theme backdrop.
+    const levelId = scene.mode === "endless" ? null : (scene.def && scene.def.id) || null;
+    const { bg, tiles } = this.theme(scene.theme, levelId);
     const sh = scene.shakeOffset;
     // camImpulse is the render-only landing nudge (Evolution Pass 4, §8.2):
     // it offsets the drawn frame but never scene.camera itself.
@@ -157,16 +166,26 @@ export class Renderer {
     }
     const name = (THEMES[themeId] || THEMES[1]).name;
     if (this.quality === "low") return;
-    // ambient weather
+    // per-level fog band (Round 3, Slice R3-5): a translucent band of
+    // the theme's fog colour at the level's height. Plain backdrops
+    // carry fogBand null, so the menu / world-map / Endless sky is
+    // exactly as before.
+    if (bg.fogBand) {
+      g.globalAlpha = 0.12;
+      g.fillStyle = (THEMES[themeId] || THEMES[1]).fog;
+      g.fillRect(0, bg.fogBand.y, VIEW_W, bg.fogBand.h);
+      g.globalAlpha = 1;
+    }
+    // ambient weather — the count is the level's density when seeded
     if (name === "city" || name === "endless") {
       g.fillStyle = "rgba(160,180,255,0.25)";
-      for (let i = 0; i < 60; i++) {
+      for (let i = 0; i < (bg.weatherCount ?? 60); i++) {
         const x = (hash2(i, 0, 1) * VIEW_W + time * 40 - cam.x * 0.8) % VIEW_W;
         const y = (hash2(i, 1, 1) * VIEW_H + time * 260) % VIEW_H;
         g.fillRect((x + VIEW_W) % VIEW_W, y, 1, 4);
       }
     } else if (name === "inferno" || name === "collapse") {
-      for (let i = 0; i < 40; i++) {
+      for (let i = 0; i < (bg.weatherCount ?? 40); i++) {
         const x = (hash2(i, 0, 2) * VIEW_W + Math.sin(time + i) * 10 - cam.x * 0.6) % VIEW_W;
         const y = VIEW_H - ((hash2(i, 1, 2) * VIEW_H + time * 30) % VIEW_H);
         g.fillStyle = i % 3 ? "#ff6a00" : "#ffcc33";
@@ -174,7 +193,7 @@ export class Renderer {
       }
     } else if (name === "core") {
       g.fillStyle = "rgba(160,124,255,0.5)";
-      for (let i = 0; i < 40; i++) {
+      for (let i = 0; i < (bg.weatherCount ?? 40); i++) {
         const a = time * 0.3 + i * 0.7;
         const r = 60 + ((i * 37) % 160);
         g.fillRect(240 + Math.cos(a) * r * 1.4, 135 + Math.sin(a) * r * 0.4, 1, 1);
@@ -1135,6 +1154,14 @@ export class Renderer {
         drawText(g, `TARGET ${formatTime(scene.trial.target)}  ${formatDelta(d)}`, VIEW_W / 2, modeY, { align: "center", color: d <= 0 ? "#5fff8a" : "#ff5577" });
       } else if (scene.rush) {
         drawText(g, `BOSS RUSH ${scene.rush.index + 1}/${RUSH_LEVELS.length}  ${formatTime(scene.rush.carried + scene.stats.time)}`, VIEW_W / 2, modeY, { align: "center", color: "#ffcc33" });
+      } else if (scene.practice) {
+        // Boss Training (Round 3, Slice R3-3): the fight's name and the
+        // best time to beat — the footer already carries the live clock.
+        drawText(g, scene.practice.best ? `BOSS TRAINING  BEST ${formatTime(scene.practice.best)}` : "BOSS TRAINING", VIEW_W / 2, modeY, { align: "center", color: "#ffcc33" });
+      } else if (scene.echo) {
+        // ECHO TRIALS (Round 3, Slice R3-6): the trial's name and the
+        // best time to beat — the footer already carries the live clock.
+        drawText(g, scene.echo.best ? `ECHO TRIAL  BEST ${formatTime(scene.echo.best)}` : "ECHO TRIAL", VIEW_W / 2, modeY, { align: "center", color: "#ffcc33" });
       }
     }
 

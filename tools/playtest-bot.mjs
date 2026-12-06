@@ -7,6 +7,7 @@
 import { Player } from "../js/entities/player.js";
 import { parseLevel } from "../js/levels/format.js";
 import { LEVELS, abilitiesForLevel, getLevel } from "../js/levels/levelManager.js";
+import { TRIAL_LEVELS } from "../js/levels/trials.js";
 import { T } from "../js/engine/tilemap.js";
 import { TILE } from "../js/config.js";
 
@@ -159,7 +160,7 @@ export function botCheck(def, { maxExpansions = 60000, verbose = false } = {}) {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const ids = process.argv.slice(2);
-  const defs = ids.length ? ids.map(getLevel) : LEVELS.filter((d) => !d.boss);
+  const defs = ids.length ? ids.map(getLevel) : [...LEVELS.filter((d) => !d.boss), ...TRIAL_LEVELS];
   let fail = 0;
   for (const def of defs) {
     const t0 = Date.now();
