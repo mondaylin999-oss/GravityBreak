@@ -334,6 +334,13 @@ export class WardenBoss extends Boss {
         break;
       case "field": {
         // energy field fills the half of the room the player is in; flip to the other half
+        // Evolution Pass 9 (§6.3): a phase-3 DOUBLE field (re-reading
+        // the player's half for a second firing) was tried twice —
+        // short fuse and same fuse — and reverted both times on
+        // boss-bot evidence: the re-read turned phase 3 into attrition
+        // and cost the bot its clean lines (see EVOLUTION_PASS_9.md).
+        // The single field stays: with momentum flips it is already
+        // the flip-mastery test the plan asked for.
         const mid = this.arena.h / 2;
         if (this.stateTime < 0.02) this.fieldHalf = p.cy < mid ? 0 : 1;
         const y0 = this.fieldHalf === 0 ? 32 : mid;

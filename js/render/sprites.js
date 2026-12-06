@@ -44,6 +44,25 @@ export const PAL = {
     device: "#ff3355",
     hand: "#3a3f55",
   },
+  // Burst-fire soldier (Pass 7): rust-red armour, amber visor, cyan trim —
+  // readable as "the dangerous soldier" at a glance against the base grey-blue.
+  soldierBurst: {
+    skin: "#3a3f55",
+    skinShade: "#2a2e3d",
+    hair: "#2a2e3d",
+    hairHi: "#545b78",
+    visor: "#ffcc33",
+    jacket: "#7a2e35",
+    jacketHi: "#a8553f",
+    jacketBack: "#4a2126",
+    trim: "#55ffff",
+    pants: "#3a2a33",
+    pantsBack: "#2a1e26",
+    boots: "#141622",
+    scarf: null,
+    device: "#ffcc33",
+    hand: "#3a3f55",
+  },
 };
 
 /* ------------------------------------------------------------------ pose rig */
@@ -263,6 +282,8 @@ const HUNTER_CROUCH = [
   "..cc..cc..cc....",
 ];
 const HUNTER_PAL = { c: "#1b1d29", d: "#7a3b2e", e: "#a8553f", f: "#ffb347", g: "#ff3355", h: "#ffcc33" };
+// Rapid hunter (Pass 7): teal shell and cyan eye against the base rust-red.
+const HUNTER_SWIFT_PAL = { c: "#1b1d29", d: "#17594a", e: "#2fa37c", f: "#55ffff", g: "#ff4fd8", h: "#b6ff5e" };
 
 const GUARDIAN = [
   ".....cccccc.....",
@@ -294,14 +315,23 @@ const HEART = [".aa.aa.", "abbabba", "abbbbba", ".abbba.", "..aba..", "...a..."]
 const HEART_PAL = { a: "#07040f", b: "#ff3366" };
 const HEART_EMPTY_PAL = { a: "#07040f", b: "#3a2440" };
 
+/** Kai's full frame set in an alternate palette (Upgrade Cache, Pass 5).
+ *  Overrides merge onto the base palette; unknown keys are ignored by the rig. */
+export function buildKaiFrames(overrides = {}) {
+  return rigFrames({ ...PAL.kai, ...overrides }, {});
+}
+
 export function buildSprites() {
   const s = {};
   s.kai = rigFrames(PAL.kai, {});
   s.soldier = rigFrames(PAL.soldier, { helmet: true, gun: true, armor: true }, { idle: 4, walk: 8, attack: 1, hurt: 1 });
+  s.soldierBurst = rigFrames(PAL.soldierBurst, { helmet: true, gun: true, armor: true }, { idle: 4, walk: 8, attack: 1, hurt: 1 });
   s.drone = [outlined(fromAscii(DRONE_A, DRONE_PAL)), outlined(fromAscii(DRONE_B, DRONE_PAL))];
   s.droneAngry = [DRONE_A, DRONE_B].map((r) => outlined(fromAscii(r, { ...DRONE_PAL, g: "#ffffff", h: "#ff3355" })));
   s.hunter = [outlined(fromAscii(HUNTER_A, HUNTER_PAL)), outlined(fromAscii(HUNTER_B, HUNTER_PAL))];
   s.hunterCrouch = outlined(fromAscii(HUNTER_CROUCH, { ...HUNTER_PAL, f: "#ffffff" }));
+  s.hunterSwift = [outlined(fromAscii(HUNTER_A, HUNTER_SWIFT_PAL)), outlined(fromAscii(HUNTER_B, HUNTER_SWIFT_PAL))];
+  s.hunterSwiftCrouch = outlined(fromAscii(HUNTER_CROUCH, { ...HUNTER_SWIFT_PAL, f: "#ffffff" }));
   s.guardian = outlined(fromAscii(GUARDIAN, GUARDIAN_PAL));
   s.crystal = outlined(fromAscii(CRYSTAL, CRYSTAL_PAL));
   s.chip = outlined(fromAscii(CHIP, CHIP_PAL));

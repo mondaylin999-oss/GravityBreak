@@ -158,6 +158,25 @@ const PATTERNS = [
       put(g, x + 3, FEET, "o");
     },
   },
+  {
+    // Gravity well (§3.4, Endless half — Pass 10): a spike strip crossed
+    // under a well. The geometry is the "spikes" pattern's, so the chunk
+    // validates exactly as before — the validator proves the strip is
+    // jumpable dry, and the well (build's return value, in chunk tiles)
+    // only bends the arc: its pull is budgeted under air control, and it
+    // never touches a grounded player, so it cannot make the chunk
+    // impassable or trap anyone. Late-run flavour only (min 0.45).
+    name: "wellfield",
+    min: 0.45,
+    build(g, rng) {
+      fillFloor(g, 3, 21);
+      const w = rng.int(4, 6);
+      const x0 = rng.int(6, 19 - w);
+      hline(g, x0, x0 + w, FEET, "^");
+      for (let x = x0; x < x0 + w; x += 2) put(g, x, FEET - 4, "o");
+      return [{ type: "well", x: x0 - 2, y: FEET - 6, w: w + 4, h: 6 }];
+    },
+  },
 ];
 
 function toRows(g) {
@@ -195,7 +214,7 @@ export class EndlessGenerator {
 
   next() {
     const i = this.index++;
-    if (i < 2) return { rows: safeChunk(), pattern: "start", difficulty: 0 };
+    if (i < 2) return { rows: safeChunk(), pattern: "start", difficulty: 0, zones: [] };
     const d = this.difficultyFor(i);
     const pool = PATTERNS.filter((p) => p.min <= d && p.name !== this.lastPattern);
     for (let attempt = 0; attempt < 8; attempt++) {
@@ -203,14 +222,17 @@ export class EndlessGenerator {
       const g = blank();
       fillFloor(g, 0, 3);
       fillFloor(g, CHUNK_W - 3, CHUNK_W);
-      p.build(g, this.rng, d);
+      // A pattern may return zones (chunk-tile coords) alongside its rows —
+      // the wellfield's gravity well. Zones are flavour layered over
+      // geometry the validator has already proven; they never gate a chunk.
+      const zones = p.build(g, this.rng, d) || [];
       const rows = toRows(g);
       if (validateChunk(rows)) {
         this.lastPattern = p.name;
-        return { rows, pattern: p.name, difficulty: d };
+        return { rows, pattern: p.name, difficulty: d, zones };
       }
     }
-    return { rows: safeChunk(), pattern: "fallback", difficulty: d };
+    return { rows: safeChunk(), pattern: "fallback", difficulty: d, zones: [] };
   }
 }
 

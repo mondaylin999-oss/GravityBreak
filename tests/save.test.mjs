@@ -88,6 +88,40 @@ test("storage that throws doesn't crash the save manager", () => {
   assert.equal(s.save(), false);
 });
 
+test("v2 saves migrate to v3 with progress intact and fresh meta defaults (Pass 5)", () => {
+  const v2 = {
+    version: 2,
+    progress: { unlocked: ["1-1", "1-2"], completed: { "1-1": { bestTime: 90, bestRank: "A", crystals: 12, crystalsTotal: 19, deaths: 1 } }, chips: ["1-1:chip0"], lastLevel: "1-2", storyComplete: false },
+    settings: { master: 0.5 },
+    endless: { leaderboard: [], bestScore: 10, bestDistance: 5, runs: 1 },
+    stats: { deaths: 3, crystals: 40, playTime: 300, kills: 9 },
+  };
+  const m = migrate(v2);
+  assert.equal(m.version, 3);
+  assert.deepEqual(m.progress.unlocked, ["1-1", "1-2"]);
+  assert.equal(m.progress.completed["1-1"].bestRank, "A");
+  assert.deepEqual(m.progress.chips, ["1-1:chip0"]);
+  assert.equal(m.stats.crystals, 40);
+  // the meta block is new in v3: defaults, with the balance derived from
+  // the lifetime crystal counter the v2 save already had
+  assert.deepEqual(m.meta, { spent: 0, owned: [], equipped: { palette: "palette:default", trail: "trail:default", hud: "hud:default" }, stamps: [] });
+  const s = new SaveManager(mem({ [SAVE_KEY]: JSON.stringify(v2) }));
+  assert.equal(s.data.version, 3);
+  assert.equal(s.crystalBalance(), 40, "v2 lifetime crystals are spendable immediately");
+});
+
+test("v3 migration sanitises the meta block (ghost items cannot stay equipped)", () => {
+  const m = migrate({
+    version: 3,
+    meta: { spent: -5, owned: ["palette:solar", "palette:nope", 42], equipped: { palette: "palette:ghost", trail: "trail:default", hud: "hud:default" }, stamps: ["1-1", "1-1", 7] },
+  });
+  assert.equal(m.meta.spent, 0, "negative spend clamps to 0");
+  assert.deepEqual(m.meta.owned, ["palette:solar"], "unknown/non-string owned ids are dropped");
+  assert.equal(m.meta.equipped.palette, "palette:default", "equipping an unowned item falls back to the default");
+  assert.equal(m.meta.equipped.trail, "trail:default");
+  assert.deepEqual(m.meta.stamps, ["1-1"], "stamps are de-duplicated strings");
+});
+
 test("isNewHighScore is true only when a run beats the previously saved best", () => {
   const s = new SaveManager(mem());
   assert.ok(s.isNewHighScore(100), "any positive score is a high on a fresh save");

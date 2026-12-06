@@ -2,8 +2,8 @@ import { FIXED_DT, VIEW_W, VIEW_H } from "./config.js";
 import { AdaptiveQuality } from "./engine/quality.js";
 import { GameScene } from "./game/scene.js";
 import { Renderer } from "./render/renderer.js";
-import { AudioSystem } from "./audio/audio.js";
-import { Input, keyLabel } from "./input/input.js";
+import { AudioSystem, musicIntensity } from "./audio/audio.js";
+import { Input, keyLabel, swapKeyNames } from "./input/input.js";
 import { TouchPressTracker } from "./input/touchButtons.js";
 import { SaveManager } from "./save.js";
 import { getLevel, nextLevelId, WORLDS, levelsOfWorld } from "./levels/levelManager.js";
@@ -11,6 +11,8 @@ import * as Screens from "./ui/screens.js";
 import { drawWorldMap, pathBetween, MAP_NODES } from "./render/worldmap.js";
 import { parseLevel } from "./levels/format.js";
 import { LEVELS } from "./levels/levelManager.js";
+import { PAR_TIMES } from "./meta.js";
+import { RUSH_LEVELS, RUSH_REFILL, rushNext, dailySeedFor, todayKey } from "./modes.js";
 
 /*
  * Game shell: owns the loop, the current scene, menus, dialogue and persistence.
@@ -43,6 +45,9 @@ class Game {
     this.input = new Input(window);
     if (this.save.data.settings.bindings) this.input.setBindings(this.save.data.settings.bindings);
     this.renderer = new Renderer(this.canvas);
+    // Terminal prompts are drawn by the renderer; it reads the live
+    // bindings object so rebinds apply without a reload (§9.2).
+    this.renderer.bindings = this.input.bindings;
     this.state = "boot"; // boot | menu | playing | paused | dialog | results
     this.scene = null;
     this.acc = 0;
@@ -182,7 +187,18 @@ class Game {
     // The shake choice above is also the effects override, so re-push
     // the effects decision after it has been updated.
     this.applyEffects();
+    this.applyCosmetics();
     this.updateTouchVisibility();
+  }
+
+  /** Pushes the equipped Upgrade Cache cosmetics into the renderer
+   *  (Evolution Pass 5, §5.1). Cosmetic only — palette, trail, HUD theme. */
+  applyCosmetics() {
+    this.renderer.setCosmetics({
+      palette: this.save.equippedItem("palette"),
+      trail: this.save.equippedItem("trail"),
+      hud: this.save.equippedItem("hud"),
+    });
   }
 
   updateTouchVisibility() {
@@ -197,6 +213,9 @@ class Game {
 
   rebind(action, slot, code) {
     this.save.data.settings.bindings = this.input.rebind(action, slot, code);
+    // Input.rebind mutates the bindings object in place, but refresh the
+    // renderer's reference anyway in case setBindings swapped it earlier.
+    this.renderer.bindings = this.input.bindings;
     this.save.save();
     this.audio.play("uiSelect");
   }
@@ -345,6 +364,15 @@ class Game {
       main: Screens.mainMenu,
       story: Screens.storyMenu,
       endless: Screens.endlessMenu,
+      modes: Screens.modesScreen,
+      trial: Screens.trialScreen,
+      ngplus: Screens.ngplusScreen,
+      ngplusResults: Screens.ngplusResultsScreen,
+      trialResults: Screens.trialResultsScreen,
+      rushOver: Screens.rushOverScreen,
+      rushVictory: Screens.rushVictoryScreen,
+      cache: Screens.cacheScreen,
+      chips: Screens.chipReaderScreen,
       settings: Screens.settingsScreen,
       controls: Screens.controlsScreen,
       credits: Screens.creditsScreen,
@@ -354,15 +382,17 @@ class Game {
       victory: Screens.victoryScreen,
     };
     const fromPause = arg === "pause";
-    if (name !== "boot" && name !== "pause" && !fromPause && name !== "results" && name !== "gameOver") {
+    const RESULTS_SCREENS = ["results", "gameOver", "trialResults", "rushOver", "rushVictory"];
+    if (name !== "boot" && name !== "pause" && !fromPause && !RESULTS_SCREENS.includes(name)) {
       if (this.state !== "menu") {
         this.state = "menu";
         this.scene = null;
       }
       this.audio.playMusic(name === "victory" ? "victory" : "menu");
+      this.audio.setIntensity(0); // menus rest the §8.5 intensity layer
     }
     if (name === "pause" || fromPause) this.state = "paused";
-    if (name === "results" || name === "gameOver") this.state = "results";
+    if (RESULTS_SCREENS.includes(name)) this.state = "results";
     this.updateTouchVisibility();
     if (name === "story") this.syncMap();
     const scr = builders[name](this, arg);
@@ -495,7 +525,7 @@ class Game {
       const w = chipsByWorld[Number(c.split("-")[0])];
       if (w) w.found++;
     }
-    drawWorldMap(this.renderer, { unlocked: P.unlocked, completed: P.completed, selected: m.selected, kai: k, chipsByWorld, bosses: LEVELS.filter((d) => d.boss).map((d) => d.id) }, performance.now() / 1000);
+    drawWorldMap(this.renderer, { unlocked: P.unlocked, completed: P.completed, selected: m.selected, kai: k, chipsByWorld, bosses: LEVELS.filter((d) => d.boss).map((d) => d.id), stamps: this.save.data.meta.stamps }, performance.now() / 1000);
   }
 
   /* ------------------------------------------------------------------ flow */
@@ -506,6 +536,7 @@ class Game {
 
   startLevel(id) {
     const def = getLevel(id);
+    this.sceneKind = "story";
     this.levelId = id;
     this.nextLevelId = nextLevelId(id);
     this.scene = new GameScene({ levelId: id, settings: { screenShake: this.effectiveShake() }, knownChips: this.save.data.progress.chips });
@@ -528,13 +559,83 @@ class Game {
     }
   }
 
-  startEndless() {
+  startEndless(daily = false) {
     this.levelId = null;
-    this.scene = new GameScene({ mode: "endless", seed: (Math.random() * 2 ** 32) >>> 0, settings: { screenShake: this.effectiveShake() } });
+    this.sceneKind = "endless";
+    // Daily runs (Pass 6, §7.4) share one date-derived seed for everyone;
+    // casual runs keep their random seed. The scene carries the date key
+    // so the game-over screen submits to the right board.
+    const dateKey = daily ? todayKey() : null;
+    this.scene = new GameScene({ mode: "endless", seed: daily ? dailySeedFor(dateKey) : (Math.random() * 2 ** 32) >>> 0, daily: dateKey, settings: { screenShake: this.effectiveShake() } });
     this.applySettings();
     this.hideScreens();
     this.audio.playMusic("endless");
-    this.renderer.showBanner("ENDLESS SURVIVAL", "OUTRUN THE COLLAPSE", 2.5);
+    this.renderer.showBanner(daily ? "DAILY ENDLESS" : "ENDLESS SURVIVAL", daily ? dateKey : "OUTRUN THE COLLAPSE", 2.5);
+    this.beginPlay();
+  }
+
+  /* ---------------------------------------------------- modes (Pass 6, §7) */
+
+  /** Time Trial: replay an unlocked level against your best time (or par).
+   *  No intro cutscene, no story bookkeeping — the run is recorded only in
+   *  the trial table (see SaveManager.recordTrial). */
+  startTrial(id) {
+    const def = getLevel(id);
+    if (!def) return;
+    this.sceneKind = "trial";
+    this.levelId = id;
+    this.nextLevelId = null;
+    const best = this.save.data.modes.trial[id]?.best;
+    const target = best ?? PAR_TIMES[id];
+    this.scene = new GameScene({ levelId: id, trial: { target }, settings: { screenShake: this.effectiveShake() }, knownChips: this.save.data.progress.chips });
+    this.applySettings();
+    this.hideScreens();
+    this.audio.playMusic(def.boss ? "boss" : MUSIC_FOR_WORLD[def.world]);
+    this.renderer.showBanner("TIME TRIAL", `${id} ${def.name} · TARGET ${best ? "YOUR BEST" : "PAR"}`, 2.5);
+    this.beginPlay();
+  }
+
+  /** NG+ / "Overdrive" (Pass 10, §7.3): replay a story level with the full
+   *  ability kit and hazards at NG+ tempo. Unlocked by finishing the story
+   *  (the screen enforces it). Like a trial, the run records only its mode
+   *  entry — story progress, ranks and mastery are untouched. */
+  startNgPlus(id) {
+    const def = getLevel(id);
+    if (!def || !this.save.data.progress.storyComplete) return;
+    this.sceneKind = "ngplus";
+    this.levelId = id;
+    this.nextLevelId = null;
+    this.scene = new GameScene({ levelId: id, ngplus: true, settings: { screenShake: this.effectiveShake() }, knownChips: this.save.data.progress.chips });
+    this.applySettings();
+    this.hideScreens();
+    this.audio.playMusic(def.boss ? "boss" : MUSIC_FOR_WORLD[def.world]);
+    this.renderer.showBanner("OVERDRIVE — NG+", `${id} ${def.name} · FULL KIT · HAZARDS +25%`, 2.5);
+    this.beginPlay();
+  }
+
+  /** Boss Rush: the three boss levels back-to-back on one life pool. */
+  startBossRush() {
+    this.rushRun = { totalTime: 0 };
+    this.startRushScene(0, null);
+  }
+
+  startRushScene(index, hpCarry) {
+    const id = RUSH_LEVELS[index];
+    const def = getLevel(id);
+    this.sceneKind = "rush";
+    this.levelId = id;
+    this.nextLevelId = null;
+    this.scene = new GameScene({
+      levelId: id,
+      rush: { index, carried: this.rushRun.totalTime },
+      hp: hpCarry,
+      settings: { screenShake: this.effectiveShake() },
+      knownChips: this.save.data.progress.chips,
+    });
+    this.applySettings();
+    this.hideScreens();
+    this.audio.playMusic("boss");
+    this.renderer.showBanner(`BOSS RUSH ${index + 1}/${RUSH_LEVELS.length}`, def.name, 2.5);
     this.beginPlay();
   }
 
@@ -562,13 +663,19 @@ class Game {
   }
 
   restart() {
-    if (this.scene?.endless) this.startEndless();
+    if (this.sceneKind === "trial") this.startTrial(this.levelId);
+    else if (this.sceneKind === "ngplus") this.startNgPlus(this.levelId);
+    else if (this.sceneKind === "rush") this.startBossRush();
+    else if (this.scene?.endless) this.startEndless(!!this.scene.dailySeed);
     else this.startLevel(this.levelId);
   }
 
   quitToMenu() {
     this.scene = null;
-    this.show(this.levelId ? "story" : "endless");
+    if (this.sceneKind === "ngplus") this.show("ngplus");
+    else if (this.sceneKind === "rush") this.show("modes");
+    else if (this.sceneKind === "endless") this.show("endless");
+    else this.show("story");
   }
 
   /* ------------------------------------------------------------------ dialogue */
@@ -578,6 +685,10 @@ class Game {
       return;
     }
     this.state = "dialog";
+    // Dialogue prompts follow the player's bindings (Evolution Pass 8,
+    // §9.2): swap authored default key names for the bound ones, once,
+    // before the typewriter starts slicing the text.
+    lines = lines.map((l) => ({ ...l, text: swapKeyNames(l.text, this.input.bindings) }));
     this.dialog = { lines, i: 0, shown: 0, done, t: 0 };
     // The hint names the player's actual Jump key (see the dialogue key
     // handling in setupKeys), falling back to the default label.
@@ -636,6 +747,13 @@ class Game {
   /* ------------------------------------------------------------------ scene events */
   drainScene() {
     const s = this.scene;
+    // Music intensity layers (Evolution Pass 9, §8.5): a live boss
+    // fight runs the percussion layer at full, any live enemy near the
+    // player at combat level, otherwise the layer rests silent. The
+    // audio engine crossfades the gain, so this just reports state.
+    const bossLive = !!(s.boss && s.bossActive && !s.boss.dead);
+    const combatNear = !bossLive && s.enemies.some((e) => !e.dead && Math.abs(e.cx - s.player.cx) < 200 && Math.abs(e.cy - s.player.cy) < 120);
+    this.audio.setIntensity(musicIntensity({ boss: bossLive, combat: combatNear }));
     for (const name of s.sfxQueue) {
       this.audio.play(name);
       if (name === "gravity") this.renderer.gravityRipple(s.player.cx, s.player.cy);
@@ -648,7 +766,11 @@ class Game {
         this.renderer.showBanner(`${t[0]} ACQUIRED`, this.describeKey(t[1], m.ability), 4);
       } else if (m.type === "bossDefeated") this.renderer.showBanner(`${m.name} DESTROYED`, "THE EXIT IS OPEN", 3);
       else if (m.type === "complete") this.onComplete(m.results);
-      else if (m.type === "gameOver") setTimeout(() => this.scene && this.show("gameOver", { score: m.score, distance: m.distance }), 700);
+      else if (m.type === "rushOver") {
+        const total = (this.rushRun?.totalTime || 0) + m.time;
+        setTimeout(() => this.scene && this.show("rushOver", { beaten: m.beaten, time: total }), 700);
+      }
+      else if (m.type === "gameOver") setTimeout(() => this.scene && this.show("gameOver", { score: m.score, distance: m.distance, daily: this.scene?.dailySeed || null }), 700);
     }
     s.messages.length = 0;
   }
@@ -664,8 +786,49 @@ class Game {
   }
 
   onComplete(results) {
+    // Mode completions (Pass 6, §7) never touch story bookkeeping: a trial
+    // run records only its trial entry, and a rush completion either
+    // advances the sequence or banks the clear.
+    if (results.trial) {
+      const rec = this.save.recordTrial(results.levelId, results.time);
+      const target = this.scene?.trial?.target ?? results.time;
+      setTimeout(() => {
+        if (!this.scene || this.scene.results !== results) return;
+        this.show("trialResults", { levelId: results.levelId, time: results.time, target, medal: rec.medal, newMedal: rec.newMedal, isBest: rec.isBest });
+      }, 900);
+      return;
+    }
+    if (results.ngplus) {
+      const rec = this.save.recordNgPlus(results.levelId);
+      setTimeout(() => {
+        if (!this.scene || this.scene.results !== results) return;
+        this.show("ngplusResults", { levelId: results.levelId, time: results.time, rank: results.rank, deaths: results.deaths, clears: rec.clears, total: rec.total, firstClear: rec.firstClear });
+      }, 900);
+      return;
+    }
+    if (results.rush) {
+      const hpLeft = this.scene ? this.scene.player.hp : 0;
+      this.rushRun.totalTime += results.time;
+      const nextBoss = rushNext(results.levelId);
+      setTimeout(() => {
+        if (!this.scene || this.scene.results !== results) return;
+        if (nextBoss) {
+          const index = RUSH_LEVELS.indexOf(nextBoss);
+          this.startRushScene(index, hpLeft + RUSH_REFILL);
+          this.toast(`POOL ${hpLeft} HP + ${RUSH_REFILL} REFILL — ${RUSH_LEVELS.length - index} TO GO`);
+        } else {
+          const rec = this.save.recordRush(this.rushRun.totalTime);
+          this.show("rushVictory", { time: this.rushRun.totalTime, isBest: rec.isBest });
+        }
+      }, 900);
+      return;
+    }
     const next = nextLevelId(results.levelId);
-    this.save.completeLevel(results, next);
+    // Meta earnings of this run (Pass 5): first-time mastery goals and a
+    // possible first-S stamp ride along to the results screen.
+    const meta = this.save.completeLevel(results, next);
+    results.newMastery = meta.newMastery;
+    results.stampEarned = meta.stampEarned;
     const def = getLevel(results.levelId);
     setTimeout(() => {
       if (!this.scene || this.scene.results !== results) return;

@@ -519,3 +519,33 @@ test("gravity flip dips time and arms the afterglow trail (Evolution 3)", () => 
   assert.ok(s.timeScale < 1, "flip dips time briefly");
   assert.ok(s.player.afterglow > 0, "afterglow trail armed");
 });
+
+test("death-cause recap names the lesson once per cause (Evolution Pass 8, §9.3)", () => {
+  const s = new GameScene({ levelId: "1-1", seed: 7 });
+  const input = makeInput();
+  const recaps = () => s.messages.filter((m) => m.type === "toast" && m.text.startsWith("ECHO: ")).map((m) => m.text);
+  // Lava death: the recap fires on respawn, naming the cause.
+  s.killPlayer("lava");
+  run(s, input, 1.6);
+  assert.equal(s.phase, "play", "respawned");
+  assert.equal(recaps().length, 1);
+  assert.match(recaps()[0], /LAVA/);
+  // A second lava death in the same attempt: no repeat.
+  s.messages.length = 0;
+  s.killPlayer("lava");
+  run(s, input, 1.6);
+  assert.equal(recaps().length, 0, "recap is once per cause per attempt");
+  // A different cause gets its own recap.
+  s.killPlayer("spike");
+  run(s, input, 1.6);
+  assert.equal(recaps().length, 1);
+  assert.match(recaps()[0], /SPIKES/);
+  // A plain damage death is labelled combat.
+  s.messages.length = 0;
+  s.player.iframes = 0;
+  s.player.hp = 1;
+  s.damagePlayer(1, s.player.x + 60);
+  run(s, input, 1.6);
+  assert.equal(recaps().length, 1);
+  assert.match(recaps()[0], /COMBAT/);
+});

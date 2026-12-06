@@ -23,6 +23,7 @@ export class Player {
     this.gravDir = 1; // the player's own chosen gravity
     this.g = 1; // effective gravity this step (zones may override)
     this.zeroG = false;
+    this.well = null; // the gravity-well zone (§3.4) the player is inside, if any
     this.abilities = new Set(abilities);
 
     this.hp = PLAYER.maxHp;
@@ -263,6 +264,7 @@ export class Player {
     const zone = world.zoneAt ? world.zoneAt(this.cx, this.cy) : null;
     const prevG = this.g;
     this.zeroG = false;
+    this.well = zone && zone.type === "well" ? zone : null;
     if (zone) {
       if (zone.type === "up") this.g = -1;
       else if (zone.type === "down") this.g = 1;
@@ -523,6 +525,27 @@ export class Player {
       }
       this.vy += PHYS.gravity * mult * g * dt;
       if (this.vy * g > maxFall) this.vy = maxFall * g;
+    }
+
+    // ---- gravity well (Evolution Pass 9, §3.4): inside a "well" zone
+    // the airborne player is pulled toward the well's centre, bending
+    // jump arcs and flip lines. Grounded players are untouched (the run
+    // controller owns the ground), the dash and grapple paths never
+    // reach this code, and the pull softens near the centre so there is
+    // no singularity jitter. The well never forces a direction — the
+    // player's own flip stays legal inside it (see the flip input path).
+    if (!this.grounded && this.well) {
+      const w = this.well;
+      const cxp = w.px !== undefined ? w.px + w.pw / 2 : (w.x + w.w / 2) * TILE;
+      const cyp = w.py !== undefined ? w.py + w.ph / 2 : (w.y + w.h / 2) * TILE;
+      const dx = cxp - this.cx;
+      const dy = cyp - this.cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 6) {
+        const pull = (w.pull ?? PHYS.wellPull) * Math.min(1, dist / 24);
+        this.vx += (dx / dist) * pull * dt;
+        this.vy += (dy / dist) * pull * dt;
+      }
     }
 
     // ---- wall slide + ledge grab

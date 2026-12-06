@@ -313,6 +313,77 @@ button.danger:focus-visible {
   line-height: 1;
 }
 
+/* mastery goals on the results screen (Evolution Pass 5) */
+.goals {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 10px;
+  text-align: left;
+  margin: 2px 0 6px;
+}
+
+.goal {
+  display: grid;
+  grid-template-columns: 12px auto 1fr;
+  gap: 2px 8px;
+  color: var(--muted);
+}
+
+.goal.got {
+  color: var(--text);
+}
+
+.goal.got span:first-child {
+  color: var(--yellow);
+}
+
+/* upgrade cache + chip reader (Evolution Pass 5) */
+.cache,
+.lore {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+}
+
+.cache-slot {
+  color: var(--yellow);
+  font-size: 10px;
+  letter-spacing: 2px;
+  margin-top: 6px;
+}
+
+.cache-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cache-info {
+  display: flex;
+  flex-direction: column;
+}
+
+.lore-entry {
+  border-left: 2px solid var(--line);
+  padding-left: 8px;
+}
+
+.lore-entry.locked {
+  opacity: 0.55;
+}
+
+.lore-title {
+  font-size: 10px;
+  color: var(--cyan, #55ffff);
+}
+
+.lore-entry p {
+  margin: 1px 0 4px;
+}
+
 /* settings */
 .settings {
   display: grid;

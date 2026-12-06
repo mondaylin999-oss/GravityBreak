@@ -199,6 +199,32 @@ test("boss phase pips track the 2/3 and 1/3 thresholds (Evolution 4)", () => {
   assert.ok(pips.every((p) => !p.next));
 });
 
+test("Upgrade Cache cosmetics swap palette frames, trail colours and HUD theme (Pass 5)", async () => {
+  const { itemById } = await import("../js/meta.js");
+  const r = new Renderer(new FakeCanvas());
+  // defaults reproduce the base game exactly
+  assert.equal(r.kaiSet(), r.sprites.kai);
+  assert.deepEqual(r.trailColors, ["#55ffff", "#ff4fd8"]);
+  assert.equal(r.hudTheme.energy, "#55ffff");
+  // a bought palette builds a distinct frame set, cached per item
+  const solar = itemById("palette:solar");
+  r.setCosmetics({ palette: solar });
+  const solarFrames = r.kaiSet();
+  assert.notEqual(solarFrames, r.sprites.kai, "the palette variant replaces the base frames");
+  assert.ok(solarFrames.idle.length > 0 && solarFrames.run.length > 0, "the variant has real frames");
+  r.setCosmetics({ palette: solar });
+  assert.equal(r.kaiSet(), solarFrames, "re-applying the same palette reuses the cached build");
+  // trail + HUD defs land verbatim
+  r.setCosmetics({ trail: itemById("trail:ember"), hud: itemById("hud:amber") });
+  assert.deepEqual(r.trailColors, ["#ff6a00", "#ffcc33"]);
+  assert.equal(r.hudTheme.energy, "#ffcc33");
+  assert.equal(r.hudTheme.dash, "#ff6a00");
+  // back to the free defaults restores the base look
+  r.setCosmetics({ palette: itemById("palette:default"), trail: itemById("trail:default"), hud: itemById("hud:default") });
+  assert.equal(r.kaiSet(), r.sprites.kai);
+  assert.deepEqual(r.trailColors, ["#55ffff", "#ff4fd8"]);
+});
+
 test("renderer tick ages and prunes toasts in place (Fix Pass 4 hot-loop change)", () => {
   const r = new Renderer(new FakeCanvas());
   r.toast("ONE", 1);

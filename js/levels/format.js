@@ -11,6 +11,7 @@ import { Tilemap, T } from "../engine/tilemap.js";
  *   u  ability upgrade capsule H  grapple anchor                       T  lore terminal
  *   d  security drone          s  cyber soldier                        h  hunter robot
  *   g  gravity guardian        .  (or space) empty
+ *   S  burst-fire soldier (variant, worlds 3+)   R  rapid hunter (variant, worlds 4+)
  *
  * Extra structured data lives next to the rows: zones, movers, hazards, boss, story text.
  */
@@ -27,8 +28,8 @@ const TILE_CHARS = {
   "~": T.LAVA,
 };
 
-const ENEMY_CHARS = { d: "drone", s: "soldier", h: "hunter", g: "guardian" };
-const KNOWN = new Set([..."#BCD^v><x~PEKou*HTdshg. "]);
+const ENEMY_CHARS = { d: "drone", s: "soldier", h: "hunter", g: "guardian", S: "soldier-burst", R: "hunter-swift" };
+const KNOWN = new Set([..."#BCD^v><x~PEKou*HTdshgSR. "]);
 
 /** Joins rooms (arrays of equal-height strings) left to right. */
 export function joinRooms(...rooms) {

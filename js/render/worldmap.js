@@ -185,11 +185,24 @@ export function drawWorldMap(renderer, state, time) {
       prect(g, p.x - 2, p.y - 1, 5, 4, "#6b6f82");
       prect(g, p.x - 1, p.y - 3, 3, 2, "#6b6f82");
     } else if (done) drawText(g, done.bestRank, p.x, p.y + r + 2, { align: "center", color: "#ffcc33" });
+    // S-rank stamp (Evolution Pass 5, §5.2): a gold seal beside the node,
+    // earned the first time the level is cleared with an S rank and kept
+    // even if a later run scores lower.
+    if (open && (state.stamps || []).includes(id)) {
+      const sx = p.x + r + 4;
+      const sy = p.y - r - 4;
+      for (let k = 0; k <= 3; k++) {
+        prect(g, sx - k, sy - 3 + k, k * 2 + 1, 1, "#ffcc33");
+        prect(g, sx - k, sy + 3 - k, k * 2 + 1, 1, "#ffcc33");
+      }
+      prect(g, sx - 1, sy - 1, 2, 2, "#07040f");
+    }
     else if (!boss && Math.floor(time * 3) % 2) drawText(g, "NEW", p.x, p.y + r + 2, { align: "center", color: "#ff4fd8" });
   }
 
-  // Kai
-  const frames = kai.walking ? S.kai.run : S.kai.idle;
+  // Kai (in the equipped Cache palette, like in-game — Evolution Pass 5)
+  const kaiSet = renderer.kaiSet ? renderer.kaiSet() : S.kai;
+  const frames = kai.walking ? kaiSet.run : kaiSet.idle;
   const img = frames[Math.floor(time * (kai.walking ? 14 : 4)) % frames.length];
   g.save();
   g.translate(Math.round(kai.x), Math.round(kai.y) - 3);

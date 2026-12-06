@@ -44,6 +44,10 @@ const L1_B = room(`
 #######......#################
 `);
 
+// Evolution Pass 8 (§4.2): the solid block hides a challenge vault —
+// breakable crates in its shaft-side wall, a spike strip inside, and a
+// data chip at the far end. Optional: the wall-jump route over the top
+// is unchanged.
 const L1_C = room(`
 ..............................
 ..............................
@@ -52,13 +56,13 @@ const L1_C = room(`
 ............o.o.o.o...........
 .......#..##################..
 .......#..##################..
-.......#..##################..
-.......#..##################..
-.......#..##################..
-.......#..##################..
-.......#..##################..
-..T.......##################..
-..........##################..
+.......#..#................#..
+.......#..#................#..
+.......#..#................#..
+.......#..#................#..
+.......#..#.........o......#..
+..T.......B...o.o.........*#..
+..........B.......^^^^..o..#..
 ##############################
 ##############################
 ##############################
@@ -94,7 +98,7 @@ const L1_E = room(`
 ..................................
 ..................................
 ..................................
-.............*....................
+...........B.*.B..................
 ...........#####..................
 ..............d..............d....
 ........####......................
@@ -128,6 +132,10 @@ const L1_F = room(`
 ##############################
 `);
 
+// Evolution Pass 8 (§4.1): the run to the exit crosses a COLLAPSING
+// bridge — twelve crumble tiles over a spiked well. The well floor is
+// solid and both walls can be climbed back out (wall kicks / the double
+// jump from room F), so a fall costs time and nerve, not the run.
 const L1_G = room(`
 ..................................
 ..................................
@@ -141,12 +149,12 @@ const L1_G = room(`
 .............o.o.o................
 ..........#####...................
 ..................................
-..................................
-..K.........^^^^.............E....
-#######...########################
-#######...########################
-#######...########################
-#######...########################
+................o..o..o...........
+..K..........................E....
+#######...###CCCCCCCCCCCC#########
+#######...###............#########
+#######...###.....^^^^...#########
+##################################
 `);
 
 export const LEVEL_1_1 = {
@@ -155,11 +163,15 @@ export const LEVEL_1_1 = {
   name: "WAKE-UP CALL",
   rows: joinRooms(L1_A, L1_B, L1_C, L1_D, L1_E, L1_F, L1_G),
   upgrade: "doubleJump",
+  // Terminal texts are assigned in SCAN ORDER (top-to-bottom,
+  // left-to-right) — the ledge terminal in room C scans first, so the
+  // wall-jump lesson leads. (Fixed in Evolution Pass 8, §9: the intro
+  // text used to land on the room-C ledge and the wall lesson in room B.)
   terminals: [
-    "ECHO: You're awake. Good. Move with A/D or the arrow keys. SPACE to jump — hold it longer to jump higher.",
-    "ECHO: That gap is wide. Hold SHIFT to sprint before you jump.",
-    "ECHO: The roof breaks right here. Hold SHIFT to sprint, then press SPACE at the very edge — a sprint jump clears wide gaps like this one.",
     "ECHO: Walls are your friends. Jump into a wall, then press SPACE again to kick off it. Hold toward a wall to slide down slowly.",
+    "ECHO: You're awake. Good. Move with A/D or the arrow keys. SPACE to jump — hold it longer to jump higher.",
+    "ECHO: The roof breaks right here. Hold SHIFT to sprint, then press SPACE at the very edge — a sprint jump clears wide gaps like this one.",
+    "ECHO: That gap is wide. Hold SHIFT to sprint before you jump.",
     "ECHO: Vent ahead. Sprint, then press S to slide underneath.",
     "ECHO: Security drones. Press J to strike — aim with ↑, or ↓ in mid-air to stab down and bounce off them. Three strikes in a row without taking a hit lands a heavy finisher. Your strike also smashes weak crates.",
     "ECHO: That capsule holds a booster module for the gravity device. Grab it — you'll be able to jump again in mid-air.",

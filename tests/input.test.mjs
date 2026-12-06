@@ -7,7 +7,7 @@ function fakeTarget() {
   return { addEventListener: (t, f) => ((l[t] = l[t] || []).push(f)), fire: (t, e) => (l[t] || []).forEach((f) => f(e)) };
 }
 globalThis.window = fakeTarget();
-const { Input, DEFAULT_BINDINGS, keyLabel } = await import("../js/input/input.js");
+const { Input, DEFAULT_BINDINGS, keyLabel, swapKeyNames } = await import("../js/input/input.js");
 const key = (code, extra = {}) => ({ code, repeat: false, preventDefault() {}, ...extra });
 
 test("default bindings match the spec", () => {
@@ -130,4 +130,40 @@ test("key labels are readable", () => {
   assert.equal(keyLabel("KeyG"), "G");
   assert.equal(keyLabel("Space"), "SPACE");
   assert.equal(keyLabel("ShiftLeft"), "L-SHIFT");
+});
+
+test("prompt text follows the player's bindings (Evolution Pass 8, §9.2)", () => {
+  const texts = [
+    "ECHO: You're awake. Good. Move with A/D or the arrow keys. SPACE to jump — hold it longer to jump higher.",
+    "ECHO: That gap is wide. Hold SHIFT to sprint before you jump.",
+    "ECHO: Vent ahead. Sprint, then press S to slide underneath.",
+    "ECHO: That capsule is the gravity core itself. Take it — then press G to reverse gravity.",
+    "ECHO: Get near a glowing anchor and press E to latch on and swing. Press E again — or jump — to let go. UP/DOWN reel the cable.",
+    "Mech down. I pulled a dash routine from its servos — press F to dash: a short burst.",
+    "I've adapted the Warden's emitter: press K to fire an energy shot. Aim it with the direction you hold — even straight up — and keep K held to charge a piercing bolt.",
+    "ECHO: Security drones. Press J to strike — aim with ↑, or ↓ in mid-air to stab down.",
+  ];
+  // Default bindings: authored text is byte-identical.
+  for (const t of texts) assert.equal(swapKeyNames(t, structuredClone(DEFAULT_BINDINGS)), t);
+  // Rebind gravity to H and jump to W: only those names move.
+  const b = structuredClone(DEFAULT_BINDINGS);
+  b.gravity = ["KeyH"];
+  b.jump = ["KeyW"];
+  assert.match(swapKeyNames(texts[3], b), /press H to reverse gravity/);
+  assert.match(swapKeyNames(texts[0], b), /W to jump/);
+  assert.match(swapKeyNames(texts[1], b), /Hold SHIFT to sprint/, "unrebound actions keep their authored names");
+  // Rebind the movement pairs and the shot key.
+  const c = structuredClone(DEFAULT_BINDINGS);
+  c.left = ["ArrowLeft"];
+  c.right = ["ArrowRight"];
+  c.up = ["ArrowUp"];
+  c.down = ["ArrowDown"];
+  c.shot = ["KeyL"];
+  assert.match(swapKeyNames(texts[0], c), /Move with ←\/→ or the arrow keys/);
+  assert.match(swapKeyNames(texts[4], c), /↑\/↓ reel the cable/);
+  assert.match(swapKeyNames(texts[6], c), /press L to fire an energy shot/);
+  assert.match(swapKeyNames(texts[6], c), /keep L held to charge/);
+  // Null/empty inputs are safe.
+  assert.equal(swapKeyNames("", b), "");
+  assert.equal(swapKeyNames(texts[0], null), texts[0]);
 });

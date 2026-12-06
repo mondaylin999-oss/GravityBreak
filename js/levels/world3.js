@@ -59,7 +59,7 @@ const A3 = room(`
 ..................................
 ..................................
 ..................................
-..K..........................d....
+..K.T........................d....
 ######..........................##
 ######..........................##
 ######..........................##
@@ -87,6 +87,9 @@ const A4 = room(`
 ##.......................#####
 `);
 
+// Evolution Pass 8 (§4.2): a bunker vault sits on the exit block —
+// breakable crates in its west wall, a chip inside. Optional: hop the
+// roof and walk straight to the exit instead.
 const A5 = room(`
 ..................................
 ..................................
@@ -99,9 +102,9 @@ const A5 = room(`
 ..................................
 ..................................
 ..................................
-..................................
-....................d.............
-..K............................E..
+........................########..
+....................d...B..oo.*#..
+..K.....................B......#E.
 ######.................###########
 ######.................###########
 ######.................###########
@@ -115,11 +118,16 @@ export const LEVEL_3_1 = {
   rows: joinRooms(A1, A2, A3, A4, A5),
   upgrade: "grapple",
   hazards: { debris: { interval: 1.6 } },
+  // Terminal texts are assigned in SCAN ORDER: A4's terminal (topmost)
+  // first, then A2's, then A1's, then A3's. (Fixed in Evolution Pass 8,
+  // §9: the grapple lesson used to appear in A4, long after the pickup,
+  // the capsule terminal talked about double anchors, and the NEWS FEED
+  // text was never shown at all — A3 had no terminal. A3 has one now.)
   terminals: [
-    "ECHO: That capsule is a magnetic grapple. Get near a glowing anchor and press E to latch on and swing. Press E again — or jump — to let go. UP/DOWN reel the cable.",
-    "ECHO: These rooftops are crumbling. Cracked platforms give way a moment after you land — keep moving.",
-    "ECHO: Two anchors in a row. Let go at the bottom of the swing to carry your speed into the next one.",
     "NEWS FEED: 'Towers across Neon City are buckling. NOVA Corporation denies any link to its gravity research.'",
+    "ECHO: These rooftops are crumbling. Cracked platforms give way a moment after you land — keep moving.",
+    "ECHO: That capsule is a magnetic grapple. Get near a glowing anchor and press E to latch on and swing. Press E again — or jump — to let go. UP/DOWN reel the cable.",
+    "ECHO: Two anchors in a row. Let go at the bottom of the swing to carry your speed into the next one.",
   ],
   intro: [
     { who: "ECHO", text: "The engine overload is spreading. Gravity is tearing the towers loose — debris is falling everywhere." },
@@ -206,7 +214,7 @@ const B4 = room(`
 ..................................
 ..........o.........o.............
 ..................................
-.......s......................s...
+.......S......................s...
 .....######...........##########..
 ..................................
 ##.....................###########
@@ -263,12 +271,17 @@ export const LEVEL_3_2 = {
   name: "GUNSHIP PURSUIT",
   rows: joinRooms(B1, B2, B3, B4, B5, B6),
   hazards: { helicopter: { fireInterval: 2.3 }, debris: { interval: 2.4 } },
+  // Scan order puts the END-of-level terminal first (topmost row), so
+  // "Last stretch" leads the array. (Fixed in Evolution Pass 8, §9: the
+  // gunship warning used to appear at the exit and "Last stretch" at
+  // the start.)
   terminals: [
-    "ECHO: The gunship paints a red line before every burst. Get out of the line before it fires — or break its line of sight.",
     "ECHO: Last stretch. The bridge ahead is coming down. Don't stop.",
+    "ECHO: The gunship paints a red line before every burst. Get out of the line before it fires — or break its line of sight.",
   ],
   intro: [
     { who: "ECHO", text: "Gunship behind us! Its targeting laser shows where it will fire. Keep running and don't stay in the beam." },
+    { who: "ECHO", text: "And watch for red armour — the new burst rifles fire three-round volleys under an amber sight-line. Move between bursts; they're slow to re-aim." },
   ],
   outro: [
     { who: "ECHO", text: "It's breaking off — it can't follow us between the towers. The Spire is ahead." },
@@ -302,10 +315,10 @@ const SPIRE = room(`
 ##..................................
 ##........d.........................
 ##..................................
-##..##########.......CCCC...........
+##..CCCCC#####.......CCCC...........
 ##..................................
 ##..................................
-##..........................s.......
+##..........................S.......
 ##.......................#########..
 ##.................................#
 ##.......H.........................#

@@ -1,4 +1,7 @@
-// Boss, pressure & combat verification bot: `node tools/boss-bot.mjs [boss|pressure|combat|all] [seed|levelId ...]`
+// Boss, pressure & combat verification bot: `node tools/boss-bot.mjs [boss|pressure|pressure-ng|combat|all] [seed|levelId ...]`
+//   pressure-ng — (Pass 10, §7.3) the pressure battery at NG+ tempo: full ability kit,
+//              hazards scaled by NGPLUS_HAZARD_FACTOR. The per-hazard-kind evidence
+//              NG+ ships on; `pressure` stays the story battery and must not move.
 //
 // Fix Pass 8. The completability bot (tools/playtest-bot.mjs) proves level geometry with the real
 // Player controller but ignores bosses, enemies and timed hazards. This tool fills the two gaps the
@@ -33,8 +36,8 @@ import { parseLevel } from "../js/levels/format.js";
 import { LEVELS, abilitiesForLevel, getLevel } from "../js/levels/levelManager.js";
 import { T } from "../js/engine/tilemap.js";
 import { overlaps, sign } from "../js/engine/math.js";
-import { TILE, VIEW_W, VIEW_H, PLAYER } from "../js/config.js";
-import { ChaseWall, RisingLava, Helicopter, Debris, electricState, ELECTRIC_CYCLE } from "../js/game/hazards.js";
+import { TILE, VIEW_W, VIEW_H, PLAYER, ALL_ABILITIES } from "../js/config.js";
+import { ChaseWall, RisingLava, Helicopter, Debris, electricState, ELECTRIC_CYCLE, NGPLUS_HAZARD_FACTOR, ngPlusHazards, scaledElectricCycle } from "../js/game/hazards.js";
 import { createRng, hashString } from "../js/engine/rng.js";
 
 const DT = 1 / 120; // the game's fixed step (js/main.js)
@@ -1124,9 +1127,13 @@ export function makeCollapse(map) {
 // A hit is fatal for the search — stricter than the game, where debris, bullets,
 // electric tiles and spikes deal 1 damage: a route found here is a *no-hit* route,
 // not merely survivable.
-export function makeHazards(def, map, seed) {
+export function makeHazards(def, map, seed, opts = {}) {
   const list = [];
-  const h = def.hazards || {};
+  // NG+ evidence mode (Pass 10, §7.3): the same adapters over the scaled
+  // hazard block the scene builds for an NG+ run — one shared scaling
+  // function (ngPlusHazards), so the bot measures the game, not a copy.
+  // opts.hazards overrides the block outright (factor-scan diagnostics).
+  const h = opts.hazards || (opts.ngplus ? ngPlusHazards(def.hazards) || {} : def.hazards || {});
   if (h.chase) {
     const obj = new ChaseWall(h.chase);
     list.push({
@@ -1240,7 +1247,8 @@ export function makeHazards(def, map, seed) {
     for (let tx = 0; tx < map.w; tx++)
       if (map.get(tx, ty) === T.ELECTRIC) electricTiles.push({ x: tx * TILE, y: ty * TILE });
   if (electricTiles.length) {
-    const period = ELECTRIC_CYCLE.off + ELECTRIC_CYCLE.warn + ELECTRIC_CYCLE.on;
+    const cycle = opts.ngplus ? scaledElectricCycle(NGPLUS_HAZARD_FACTOR) : ELECTRIC_CYCLE;
+    const period = cycle.off + cycle.warn + cycle.on;
     let lastTime = 0;
     list.push({
       kind: "electric",
@@ -1248,7 +1256,7 @@ export function makeHazards(def, map, seed) {
       load: () => {},
       update: (dt, stub) => {
         lastTime = stub.time;
-        if (electricState(stub.time) !== "on") return;
+        if (electricState(stub.time, 0, cycle) !== "on") return;
         const p = stub.player;
         const x0 = Math.floor((p.x + 2) / TILE), x1 = Math.floor((p.x + p.w - 3) / TILE);
         const y0 = Math.floor((p.y + 3) / TILE), y1 = Math.floor((p.y + p.h - 3) / TILE);
@@ -1260,7 +1268,7 @@ export function makeHazards(def, map, seed) {
             }
       },
       margin: (p) => {
-        if (electricState(lastTime) !== "on") return Infinity;
+        if (electricState(lastTime, 0, cycle) !== "on") return Infinity;
         let m = Infinity;
         for (const t of electricTiles) m = Math.min(m, Math.hypot(t.x + TILE / 2 - p.cx, t.y + TILE / 2 - p.cy));
         return m;
@@ -1296,7 +1304,11 @@ export function makeHazards(def, map, seed) {
   };
 }
 
-export function pressureCheck(def, { maxExpansions = 250000, seed = hashString(def.id) } = {}) {
+export function pressureCheck(def, { maxExpansions = 250000, seed = hashString(def.id), ngplus = false, hazards = null } = {}) {
+  // NG+ mode (Pass 10, §7.3): the NG+ kit (all abilities from level 1) and
+  // the NG+ hazard tempo — the per-hazard-kind survival evidence NG+ ships
+  // on. Off (the default) the search is the story search, byte-identical.
+  const kit = ngplus ? ALL_ABILITIES : abilitiesForLevel(def.id);
   const level = parseLevel(def);
   const map = level.map;
   const zones = level.zones;
@@ -1339,13 +1351,13 @@ export function pressureCheck(def, { maxExpansions = 250000, seed = hashString(d
     if (p.g === -1 && p.y > H - 16) return true;
     return p.y > H + 40 || p.y + p.h < -60;
   };
-  const hz = makeHazards(def, map, seed);
+  const hz = makeHazards(def, map, seed, { ngplus, hazards });
   if (!hz) return { ok: false, error: "level has no timed hazard" };
   // Collapse tiles are live (Fix Pass 12): no touchCollapse stub — the tilemap's
   // own timers run and their state rides in each node (see makeCollapse).
   const col = makeCollapse(map);
   const upgrades = level.upgrades.map((u) => ({ ...u }));
-  const start = new Player(level.spawn.x, level.spawn.y, abilitiesForLevel(def.id));
+  const start = new Player(level.spawn.x, level.spawn.y, kit);
   const seen = new Set();
   const keyOf = (p, t, hstate, cstate) =>
     `${Math.floor(p.x / 6)},${Math.floor(p.y / 6)},${p.g},${p.grounded ? 1 : 0},${p.jumpsLeft},${p.flipsLeft},${p.dashCooldown > 0 ? 1 : 0},${Math.sign(Math.round(p.vx / 60))},${p.vy * p.g < -50 ? -1 : p.vy * p.g > 50 ? 1 : 0},${p.grapple ? 1 : 0},${p.abilities.size},${p.hanging ? 1 : 0},${level.zones.some((z) => z.type === "anomaly") || movers.length ? Math.floor(t / 0.8) % 8 : 0},${hz.keyPart(hstate, p, t)}${col.keyPart(cstate, p)}`;
@@ -1413,8 +1425,8 @@ export function pressureCheck(def, { maxExpansions = 250000, seed = hashString(d
         // rebuilds the hazards with the same seed, so the debris stream matches the search.
         const path = [a];
         for (let n = node; n && n.action; n = n.parent) path.unshift(n.action);
-        const rp = new Player(level.spawn.x, level.spawn.y, abilitiesForLevel(def.id));
-        const rhz = makeHazards(def, map, seed);
+        const rp = new Player(level.spawn.x, level.spawn.y, kit);
+        const rhz = makeHazards(def, map, seed, { ngplus, hazards });
         col.reset(); // the search left tile timers all over the map; the replay starts clean
         const colTrack = col.tracker();
         let minMargin = Infinity;
@@ -1996,6 +2008,16 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         const r = fightBoss(id, seed);
         console.log(`${r.win ? "✓ WIN " : "✗ FAIL"} ${r.levelId} ${r.name} seed=${seed} time=${r.time}s phases=${r.phases.join("→")} deaths=${r.deaths} damageTaken=${r.damageTaken}${r.win ? "" : ` hpLeft=${r.bossHpLeft}/${r.bossMaxHp} stuck: ${r.stuck}`} (${((Date.now() - t0) / 1000).toFixed(1)}s wall)`);
       }
+    }
+  }
+  if (mode === "pressure-ng") {
+    for (const id of ["1-2", "4-2", "4-3", "3-1", "3-2", "3-3", "4-1", "5-2"]) {
+      const t0 = Date.now();
+      const r = pressureCheck(getLevel(id), { ngplus: true });
+      const margins = r.perHazard ? ` per-hazard min: ${Object.entries(r.perHazard).map(([k, v]) => `${k}=${v === null ? "—" : `${v}px`}`).join(", ")}` : "";
+      const mm = (v) => (v === null ? "—" : `${v}px`);
+      const col = r.collapse ? ` collapse: triggered ${r.collapse.triggered}/${r.collapse.tiles}, fell ${r.collapse.fell}, min exit margin=${r.collapse.minMargin === null ? "—" : `${r.collapse.minMargin}s`}` : "";
+      console.log(`${r.ok ? "✓" : "✗"} ${id} pressure NG+ (${r.kind}) seed=${r.seed} expansions=${r.expansions} ${r.ok ? `run≈${r.time}s minMargin=${mm(r.minMargin)} endMargin=${mm(r.endMargin)}${margins}${col}` : `no surviving path found${r.error ? ` (${r.error})` : ""}`} (${((Date.now() - t0) / 1000).toFixed(1)}s wall)`);
     }
   }
   if (mode === "pressure" || mode === "all") {

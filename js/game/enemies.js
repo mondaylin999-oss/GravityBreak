@@ -8,6 +8,12 @@ import { approach, sign } from "../engine/math.js";
  *   Soldier  — patrols ledges; stops, aims (laser sight) and fires a bolt.
  *   Hunter   — fast ground robot; crouches before pouncing at the player.
  *   Guardian — floats behind a shield; pulses a gravity wave that flips the player's gravity, then is exposed.
+ * Variants (Evolution Pass 7, plan §2.5) remix one behaviour of a base type and
+ * appear only in later worlds, after the base type has been taught:
+ *   BurstSoldier ("soldier-burst", 'S') — fires a 3-bolt volley instead of one
+ *     bolt; longer aim (0.7 s) and longer cooldown (1.1 s) pay for it.
+ *   SwiftHunter ("hunter-swift", 'R') — ~1.45× chase speed, ~1.3× pounce,
+ *     shorter crouch/recover; same HP and contact damage as the base hunter.
  * Scene interface used here: player, world, projectiles, particles, sfx(name), shake(a,t), lineOfSight().
  */
 
@@ -34,6 +40,9 @@ class Enemy {
     this.contactDamage = 1;
     this.score = 50;
     this.shielded = false;
+    // Variant tag (Pass 7): null for base types; "burst" / "swift" on the
+    // remixed subclasses. The renderer picks palettes from it.
+    this.variant = null;
   }
   get cx() {
     return this.x + this.w / 2;
@@ -165,6 +174,20 @@ export class Soldier extends Enemy {
     super(x + 2, y - 8, 12, 24, 3, rng);
     this.score = 60;
     this.aimDir = -1;
+    // Telegraph/recovery timings are fields so variants can re-tune them
+    // (Pass 7) without duplicating the state machine.
+    this.aimTime = 0.6;
+    this.coolTime = 0.9;
+  }
+  fireBolt(scene) {
+    scene.projectiles.spawn({ x: this.cx + this.facing * 8, y: this.y + 8, vx: this.facing * 200, vy: 0, w: 7, h: 3, owner: "enemy", kind: "bolt", life: 1.6 });
+    scene.sfx("enemyShot");
+  }
+  /** What happens when the aim telegraph completes. The burst variant
+   *  overrides this to open a volley instead of firing a single bolt. */
+  onAimComplete(scene) {
+    this.fireBolt(scene);
+    this.setState("cool");
   }
   update(dt, scene) {
     this.baseUpdate(dt);
@@ -192,16 +215,47 @@ export class Soldier extends Enemy {
       case "aim":
         this.vx = 0;
         this.facing = sign(dx) || this.facing;
-        if (this.stateTime > 0.6) {
-          scene.projectiles.spawn({ x: this.cx + this.facing * 8, y: this.y + 8, vx: this.facing * 200, vy: 0, w: 7, h: 3, owner: "enemy", kind: "bolt", life: 1.6 });
-          scene.sfx("enemyShot");
-          this.setState("cool");
-        }
+        if (this.stateTime > this.aimTime) this.onAimComplete(scene);
         break;
       case "cool":
         this.vx = 0;
-        if (this.stateTime > 0.9) this.setState("patrol");
+        if (this.stateTime > this.coolTime) this.setState("patrol");
         break;
+    }
+    this.walk(dt, scene);
+  }
+}
+
+/** Burst-fire soldier (Pass 7, §2.5): the aim pays off in a 3-bolt volley
+ *  (one bolt every 0.13 s) instead of a single shot. The longer aim (0.7 s)
+ *  and cooldown (1.1 s) are the price — the volley is more dangerous while
+ *  it lasts and more punishable after it. Same body, HP and bolt as base. */
+export class BurstSoldier extends Soldier {
+  constructor(x, y, rng = null) {
+    super(x, y, rng);
+    this.variant = "burst";
+    this.score = 75;
+    this.aimTime = 0.7;
+    this.coolTime = 1.1;
+    this.burstLeft = 0;
+    this.burstTimer = 0;
+  }
+  onAimComplete(scene) {
+    this.fireBolt(scene);
+    this.burstLeft = 2;
+    this.burstTimer = 0.13;
+    this.setState("burst");
+  }
+  update(dt, scene) {
+    if (this.state !== "burst" || this.stun > 0) return super.update(dt, scene);
+    this.baseUpdate(dt);
+    this.vx = 0;
+    this.burstTimer -= dt;
+    if (this.burstTimer <= 0 && this.burstLeft > 0) {
+      this.fireBolt(scene);
+      this.burstLeft--;
+      this.burstTimer = 0.13;
+      if (this.burstLeft <= 0) this.setState("cool");
     }
     this.walk(dt, scene);
   }
@@ -212,12 +266,20 @@ export class Hunter extends Enemy {
     super(x + 1, y - 2, 14, 18, 4, rng);
     this.score = 80;
     this.contactDamage = 1;
+    // Speed/timing fields so the swift variant can re-tune them (Pass 7)
+    // without duplicating the state machine.
+    this.chaseSpeed = 95;
+    this.pounceSpeed = 190;
+    this.pounceVy = -260;
+    this.crouchTime = 0.35;
+    this.recoverTime = 0.7;
+    this.aggroRange = 220;
   }
   update(dt, scene) {
     this.baseUpdate(dt);
     const p = scene.player;
     const dx = p.cx - this.cx;
-    const near = Math.abs(dx) < 220 && Math.abs(p.cy - this.cy) < 80 && !p.dead;
+    const near = Math.abs(dx) < this.aggroRange && Math.abs(p.cy - this.cy) < 80 && !p.dead;
     if (this.stun > 0) {
       this.vx = approach(this.vx, 0, 500 * dt);
       this.walk(dt, scene);
@@ -230,16 +292,16 @@ export class Hunter extends Enemy {
         break;
       case "chase":
         this.facing = sign(dx) || this.facing;
-        if (this.groundAhead(scene, this.facing)) this.vx = approach(this.vx, this.facing * 95, 500 * dt);
+        if (this.groundAhead(scene, this.facing)) this.vx = approach(this.vx, this.facing * this.chaseSpeed, 500 * dt);
         else this.vx = approach(this.vx, 0, 600 * dt);
         if (!near) this.setState("idle");
         else if (Math.abs(dx) < 90 && this.onGround && this.stateTime > 0.5) this.setState("crouch");
         break;
       case "crouch":
         this.vx = approach(this.vx, 0, 900 * dt);
-        if (this.stateTime > 0.35) {
-          this.vx = this.facing * 190;
-          this.vy = -260;
+        if (this.stateTime > this.crouchTime) {
+          this.vx = this.facing * this.pounceSpeed;
+          this.vy = this.pounceVy;
           this.setState("pounce");
           scene.sfx("pounce");
         }
@@ -252,10 +314,30 @@ export class Hunter extends Enemy {
         break;
       case "recover":
         this.vx = approach(this.vx, 0, 700 * dt);
-        if (this.stateTime > 0.7) this.setState("chase");
+        if (this.stateTime > this.recoverTime) this.setState("chase");
         break;
     }
     this.walk(dt, scene);
+  }
+}
+
+/** Rapid hunter (Pass 7, §2.5): the same hunter with every speed turned up —
+ *  chase 95 → 138 (≈×1.45), pounce 190 → 250 (≈×1.3) with a higher leap,
+ *  crouch 0.35 → 0.27 s, recover 0.7 → 0.5 s, slightly wider aggro. HP and
+ *  contact damage are unchanged; the shorter crouch is still a readable
+ *  telegraph, and the fight is won the same way — dodge the leap, punish
+ *  the recover (which is now shorter, so punish faster). */
+export class SwiftHunter extends Hunter {
+  constructor(x, y, rng = null) {
+    super(x, y, rng);
+    this.variant = "swift";
+    this.score = 100;
+    this.chaseSpeed = 138;
+    this.pounceSpeed = 250;
+    this.pounceVy = -285;
+    this.crouchTime = 0.27;
+    this.recoverTime = 0.5;
+    this.aggroRange = 240;
   }
 }
 
@@ -309,8 +391,12 @@ export function createEnemy(type, x, y, rng = null) {
       return new Drone(x, y, rng);
     case "soldier":
       return new Soldier(x, y, rng);
+    case "soldier-burst":
+      return new BurstSoldier(x, y, rng);
     case "hunter":
       return new Hunter(x, y, rng);
+    case "hunter-swift":
+      return new SwiftHunter(x, y, rng);
     case "guardian":
       return new Guardian(x, y, rng);
   }

@@ -56,6 +56,16 @@ export const PHYS = {
   // the line is back to healthy margins (56 px) and every other check in
   // the battery is unchanged — still double the old 0.35 preservation.
   flipMomentum: 0.7,
+  // Evolution Pass 9 — gravity wells (§3.4): a "well" zone pulls the
+  // airborne player toward its centre at this acceleration (px/s²),
+  // bending jump arcs and flip lines without ever forcing a direction
+  // (own flips stay legal inside a well, unlike the forcing zones).
+  // Strength budget (all px/s²): base gravity 920, apex-band gravity
+  // 460, air control 780. At 440 the pull bends every arc but beats
+  // none of them — it can never hold a player hovering against even
+  // the halved apex gravity, and steering out always wins. A zone may
+  // override it with its own `pull`.
+  wellPull: 440,
 };
 
 export const PLAYER = {

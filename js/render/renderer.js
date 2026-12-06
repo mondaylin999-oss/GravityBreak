@@ -1,12 +1,14 @@
 import { TILE, VIEW_W, VIEW_H, PHYS, PLAYER, CINE } from "../config.js";
 import { T } from "../engine/tilemap.js";
-import { buildSprites, FPS } from "./sprites.js";
+import { buildSprites, buildKaiFrames, FPS } from "./sprites.js";
 import { buildBackground, buildTiles, THEMES } from "./theme.js";
 import { drawText, wrap, textWidth } from "./font.js";
 import { prect, hash2, makeCanvas, ctx2d } from "./canvas.js";
-import { electricState } from "../game/hazards.js";
+import { electricState, ELECTRIC_CYCLE } from "../game/hazards.js";
 import { Drone, Soldier, Hunter, Guardian } from "../game/enemies.js";
 import { MechBoss, WardenBoss, CoreBoss } from "../game/bosses.js";
+import { formatDelta, trialDelta, RUSH_LEVELS } from "../modes.js";
+import { swapKeyNames, DEFAULT_BINDINGS } from "../input/input.js";
 
 /*
  * Canvas renderer. Draws the scene at a fixed 480x270 internal resolution onto `canvas`; CSS scales it
@@ -40,6 +42,14 @@ export class Renderer {
     this.g = canvas.getContext("2d", { alpha: false });
     this.g.imageSmoothingEnabled = false;
     this.sprites = buildSprites();
+    // Upgrade Cache cosmetics (Evolution Pass 5, §5.1): the shell pushes
+    // the equipped items in via setCosmetics(). All three are cosmetic
+    // only — palette frame set, trail ghost colours, HUD accent colours —
+    // and default to the base game's look.
+    this.kaiVariants = new Map(); // palette item id -> frame set
+    this.kaiFrames = null; // active palette frames (null = base sprites.kai)
+    this.trailColors = ["#55ffff", "#ff4fd8"];
+    this.hudTheme = { energy: "#55ffff", energyLow: "#2a6f8f", dash: "#ff4fd8", grav: "#a07cff", text: "#55ffff" };
     this.bgCache = {};
     this.tileCache = {};
     this.quality = "high";
@@ -183,12 +193,39 @@ export class Renderer {
       if (z.type === "up") col = "rgba(85,255,255,0.07)";
       else if (z.type === "down") col = "rgba(255,204,51,0.07)";
       else if (z.type === "zero") col = "rgba(255,255,255,0.05)";
+      else if (z.type === "well") col = "rgba(64,255,170,0.06)";
       else {
         const warn = scene.anomaly.timer < 0.7 && Math.floor(time * 10) % 2 === 0;
         col = warn ? "rgba(255,79,216,0.16)" : "rgba(160,124,255,0.09)";
       }
       g.fillStyle = col;
       g.fillRect(z.px, z.py, z.pw, z.ph);
+      if (z.type === "well") {
+        // Gravity well (§3.4): motes spiral inward toward the centre —
+        // the pull made visible. Each mote rides a fixed spoke, its
+        // radius cycling from the rim to the heart and wrapping.
+        const cxp = z.px + z.pw / 2;
+        const cyp = z.py + z.ph / 2;
+        const maxR = Math.min(z.pw, z.ph) / 2;
+        g.fillStyle = "#64ffaa";
+        for (let i = 0; i < Math.floor((z.pw * z.ph) / 1600); i++) {
+          const a = hash2(i, 3, z.px) * Math.PI * 2 + time * 0.35;
+          const frac = (hash2(i, 4, z.px) + time * 0.07) % 1;
+          const r = maxR * (1 - frac);
+          g.globalAlpha = 0.25 + frac * 0.45;
+          g.fillRect(cxp + Math.cos(a) * r - 1, cyp + Math.sin(a) * r - 1, 2, 2);
+        }
+        g.globalAlpha = 1;
+        g.fillStyle = "rgba(64,255,170,0.5)";
+        g.fillRect(cxp - 2, cyp - 2, 4, 4);
+        // border (green dashes, distinct from the cyan/magenta zones)
+        g.fillStyle = "rgba(64,255,170,0.3)";
+        for (let x = z.px; x < z.px + z.pw; x += 6) {
+          g.fillRect(x, z.py, 3, 1);
+          g.fillRect(x, z.py + z.ph - 1, 3, 1);
+        }
+        continue;
+      }
       // drifting markers showing the gravity direction
       const dir = z.type === "up" ? -1 : z.type === "down" ? 1 : z.type === "anomaly" ? scene.anomaly.dir : 0;
       for (let i = 0; i < Math.floor((z.pw * z.ph) / 1400); i++) {
@@ -224,7 +261,7 @@ export class Renderer {
       const id = map.get(x, y);
       return id === T.SOLID;
     };
-    const elec = electricState(scene.time);
+    const elec = electricState(scene.time, 0, scene.electricCycle || ELECTRIC_CYCLE);
     for (let ty = ty0; ty <= ty1; ty++)
       for (let tx = tx0; tx <= tx1; tx++) {
         const id = map.get(tx, ty);
@@ -447,19 +484,23 @@ export class Renderer {
           g.globalAlpha = 1;
         }
       } else if (e instanceof Soldier) {
-        const anim = e.state === "aim" || e.state === "cool" ? "attack" : Math.abs(e.vx) > 5 ? "walk" : "idle";
-        const frames = S.soldier[anim];
+        // Burst variant (Pass 7): red armour frameset and a thicker amber
+        // laser, so the volley is telegraphed by colour before it fires.
+        const burst = e.variant === "burst";
+        const anim = e.state === "aim" || e.state === "cool" || e.state === "burst" ? "attack" : Math.abs(e.vx) > 5 ? "walk" : "idle";
+        const frames = (burst ? S.soldierBurst : S.soldier)[anim];
         const fr = frames[Math.floor(time * (anim === "walk" ? 8 : 4)) % frames.length];
         this.blit(g, fr, e.cx, e.y + e.h, e.facing, 1, flash);
         if (e.state === "aim") {
           const y = e.y + 9;
-          g.globalAlpha = 0.35 + (e.stateTime / 0.6) * 0.5;
+          g.globalAlpha = 0.35 + (e.stateTime / (e.aimTime || 0.6)) * 0.5;
           const len = 190;
-          prect(g, e.facing > 0 ? e.cx + 8 : e.cx - 8 - len, y, len, 1, "#ff3355");
+          prect(g, e.facing > 0 ? e.cx + 8 : e.cx - 8 - len, y, len, burst ? 2 : 1, burst ? "#ffcc33" : "#ff3355");
           g.globalAlpha = 1;
         }
       } else if (e instanceof Hunter) {
-        const img = e.state === "crouch" ? S.hunterCrouch : S.hunter[Math.floor(time * (Math.abs(e.vx) > 20 ? 12 : 3)) % 2];
+        const swift = e.variant === "swift";
+        const img = e.state === "crouch" ? (swift ? S.hunterSwiftCrouch : S.hunterCrouch) : (swift ? S.hunterSwift : S.hunter)[Math.floor(time * (Math.abs(e.vx) > 20 ? 12 : 3)) % 2];
         this.blit(g, img, e.cx, e.y + e.h + 1, e.facing, 1, flash);
       } else if (e instanceof Guardian) {
         this.blit(g, S.guardian, e.cx, e.y + e.h, 1, 1, flash);
@@ -534,8 +575,28 @@ export class Renderer {
     return img._tint[color];
   }
 
+  /** The active Kai frame set: the equipped Cache palette, or the base set. */
+  kaiSet() {
+    return this.kaiFrames || this.sprites.kai;
+  }
+
+  /** Applies the equipped Upgrade Cache cosmetics (Evolution Pass 5, §5.1).
+   *  Palette frame sets are built once per item and cached for the session. */
+  setCosmetics({ palette = null, trail = null, hud = null } = {}) {
+    if (palette) {
+      if (!palette.def || !Object.keys(palette.def).length) this.kaiFrames = null;
+      else {
+        if (!this.kaiVariants.has(palette.id)) this.kaiVariants.set(palette.id, buildKaiFrames(palette.def));
+        this.kaiFrames = this.kaiVariants.get(palette.id);
+      }
+    }
+    if (trail?.def?.colors) this.trailColors = trail.def.colors;
+    if (hud?.def) this.hudTheme = { ...this.hudTheme, ...hud.def };
+  }
+
   playerFrame(anim, animTime) {
-    const frames = this.sprites.kai[anim] || this.sprites.kai.idle;
+    const set = this.kaiSet();
+    const frames = set[anim] || set.idle;
     if (anim === "death") return frames[Math.min(frames.length - 1, Math.floor(animTime * FPS.death))];
     if (anim === "attack") return frames[Math.min(frames.length - 1, Math.floor(animTime * FPS.attack))];
     const fps = FPS[anim] || 8;
@@ -559,7 +620,7 @@ export class Renderer {
     // motion trail
     for (let i = 0; i < p.trail.length; i++) {
       const tr = p.trail[i];
-      const img = this.tintOf(this.playerFrame(tr.anim, 0), i % 2 ? "#ff4fd8" : "#55ffff");
+      const img = this.tintOf(this.playerFrame(tr.anim, 0), this.trailColors[i % this.trailColors.length]);
       g.globalAlpha = (0.08 + (i / p.trail.length) * 0.25) * (this.quality === "low" ? 0.5 : 1);
       this.drawPlayerImg(g, img, tr.x, tr.y, p.w, p.h, tr.f, tr.g, tr.anim, 0, p);
       g.globalAlpha = 1;
@@ -1001,20 +1062,22 @@ export class Renderer {
     prect(g, 8, 17, 62, 5, "#07040f");
     prect(g, 9, 18, 60, 3, "#14243a");
     const ew = Math.round((60 * p.energy) / p.maxEnergy);
-    prect(g, 9, 18, ew, 3, p.energy >= 20 ? "#55ffff" : "#2a6f8f");
+    // HUD accent colours come from the equipped Cache theme (Pass 5, §5.1).
+    const HT = this.hudTheme;
+    prect(g, 9, 18, ew, 3, p.energy >= 20 ? HT.energy : HT.energyLow);
     for (let i = 1; i < 5; i++) prect(g, 9 + i * 12, 18, 1, 3, "#07040f");
     // Charged-shot meter (Evolution Pass 3, §2.3): fills while the shot
     // button is held; the bolt fires automatically at full.
     if (p.charging && p.chargeTimer > 0) {
       const cw = Math.round((60 * p.chargeTimer) / PLAYER.chargeTime);
       prect(g, 9, 23, 60, 2, "#14243a");
-      prect(g, 9, 23, cw, 2, p.chargeTimer >= PLAYER.chargeTime * 0.9 ? "#ff4fd8" : "#55ffff");
+      prect(g, 9, 23, cw, 2, p.chargeTimer >= PLAYER.chargeTime * 0.9 ? HT.dash : HT.energy);
     }
     // Kill energy refund (Evolution Pass 3, §2.4): "+10" floats by the bar
     // so the player learns kills pay for the next shot.
     if (scene.energyRefund) {
       g.globalAlpha = Math.min(1, scene.energyRefund.time / 0.9);
-      drawText(g, `+${scene.energyRefund.amount}`, 76, 8, { color: "#55ffff" });
+      drawText(g, `+${scene.energyRefund.amount}`, 76, 8, { color: HT.text });
       g.globalAlpha = 1;
     }
     // dash cooldown + gravity indicator
@@ -1022,12 +1085,12 @@ export class Renderer {
     if (p.has("dash")) {
       const ready = p.dashCooldown <= 0;
       prect(g, ix, 16, 7, 7, "#07040f");
-      prect(g, ix + 1, 17, 5, 5, ready ? "#ff4fd8" : "#4a2040");
+      prect(g, ix + 1, 17, 5, 5, ready ? HT.dash : "#4a2040");
       ix += 9;
     }
     if (p.has("gravity")) {
       prect(g, ix, 16, 7, 7, "#07040f");
-      const c = "#a07cff";
+      const c = HT.grav;
       if (p.gravDir > 0) {
         prect(g, ix + 3, 17, 1, 4, c);
         prect(g, ix + 1, 19, 5, 1, c);
@@ -1041,13 +1104,15 @@ export class Renderer {
 
     if (scene.endless) {
       const E = scene.endless;
+      // Daily-seed tag (Pass 6, §7.4): a daily run says so on the HUD.
+      if (scene.dailySeed) drawText(g, `DAILY ${scene.dailySeed}`, VIEW_W / 2, 8, { align: "center", color: "#ffcc33" });
       drawText(g, `${Math.round(E.score)}`, VIEW_W - 8, 8, { align: "right", color: "#ffffff" });
       drawText(g, `${E.best}M`, VIEW_W - 8, 18, { align: "right", color: "#55ffff" });
       const mc = ["#f4f1ff", "#f4f1ff", "#55ffff", "#ff4fd8", "#ffcc33", "#ff3355"][E.multiplier];
       drawText(g, `X${E.multiplier}`, VIEW_W - 8, 28, { align: "right", color: mc, scale: E.multiplier >= 3 ? 2 : 1 });
     } else {
       g.drawImage(S.crystal, VIEW_W - 70, 7);
-      drawText(g, `${scene.stats.crystals}/${scene.stats.crystalsTotal}`, VIEW_W - 60, 8, { color: "#55ffff" });
+      drawText(g, `${scene.stats.crystals}/${scene.stats.crystalsTotal}`, VIEW_W - 60, 8, { color: HT.text });
       if (scene.chips.length) {
         g.drawImage(S.chip, VIEW_W - 71, 17);
         drawText(g, `${scene.stats.chips.length}/${scene.chips.length}`, VIEW_W - 60, 19, { color: "#ffcc33" });
@@ -1060,6 +1125,17 @@ export class Renderer {
       const footY = this.touchHud ? 27 : VIEW_H - 14;
       drawText(g, formatTime(scene.stats.time), VIEW_W - 8, footY, { align: "right", color: "#9aa0b5" });
       drawText(g, `${scene.def.id} ${scene.def.name}`, 8, footY, { color: "#6b6f82" });
+      // Mode race lines (Pass 6, §7): one centred line under the top HUD —
+      // the trial's live delta against its target (green ahead, red
+      // behind), or the rush's fight counter and running total. On boss
+      // levels it drops below the boss bar (and the Core's node counter).
+      const modeY = scene.boss ? 44 : 38;
+      if (scene.trial) {
+        const d = trialDelta(scene.stats.time, scene.trial.target);
+        drawText(g, `TARGET ${formatTime(scene.trial.target)}  ${formatDelta(d)}`, VIEW_W / 2, modeY, { align: "center", color: d <= 0 ? "#5fff8a" : "#ff5577" });
+      } else if (scene.rush) {
+        drawText(g, `BOSS RUSH ${scene.rush.index + 1}/${RUSH_LEVELS.length}  ${formatTime(scene.rush.carried + scene.stats.time)}`, VIEW_W / 2, modeY, { align: "center", color: "#ffcc33" });
+      }
     }
 
     // boss bar
@@ -1090,9 +1166,9 @@ export class Renderer {
     }
     if (scene.exitLocked && b?.defeated === false && scene.level.exit && Math.abs(p.cx - scene.level.exit.x) < 60) drawText(g, "LOCKED", scene.level.exit.x - this.cam.x + 8, scene.level.exit.y - this.cam.y - 10, { align: "center", color: "#ff3355" });
 
-    // terminal text
+    // terminal text (key names follow the player's bindings, §9.2)
     if (scene.terminal && scene.phase === "play") {
-      const lines = wrap(scene.terminal.text, 62);
+      const lines = wrap(swapKeyNames(scene.terminal.text, this.bindings || DEFAULT_BINDINGS), 62);
       const h = lines.length * 10 + 10;
       // Same touch-overlap problem as the footer: at the bottom of the stage
       // this box sits behind the D-pad / GRAV buttons. With touch controls

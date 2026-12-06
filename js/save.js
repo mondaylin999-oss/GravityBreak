@@ -5,14 +5,28 @@
  *  - Older versions are migrated forward; unknown fields are dropped, missing ones defaulted.
  */
 
+import { masteryFor, itemById, defaultItemFor } from "./meta.js";
+import { medalFor, medalRank } from "./modes.js";
+
 export const SAVE_KEY = "gravity-break.save";
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 const RANKS = ["C", "B", "A", "S"];
 
 export function defaultSave() {
   return {
     version: SAVE_VERSION,
     progress: { unlocked: ["1-1"], completed: {}, chips: [], lastLevel: "1-1", storyComplete: false },
+    // Evolution Pass 5 (§5): progression & meta. `spent` is crystals spent
+    // in the Upgrade Cache — the balance is stats.crystals − spent, so the
+    // lifetime counter stays the single source of earnings. `stamps` are
+    // level ids whose first S-rank reward was claimed; per-level mastery
+    // goal ids live inside each progress.completed entry.
+    meta: {
+      spent: 0,
+      owned: [],
+      equipped: { palette: "palette:default", trail: "trail:default", hud: "hud:default" },
+      stamps: [],
+    },
     settings: {
       master: 0.8,
       music: 0.6,
@@ -23,7 +37,22 @@ export function defaultSave() {
       touch: "auto",
       bindings: null,
     },
-    endless: { leaderboard: [], bestScore: 0, bestDistance: 0, runs: 0 },
+    // Evolution Pass 6 (§7): mode records. Trial bests/medals live apart
+    // from progress.completed on purpose — a trial run is not a story
+    // completion (it must not re-award chips, mastery or lifetime stats).
+    // Added inside schema v3: migrate() rebuilds the save object field by
+    // field, so older v3 saves simply gain the defaults below.
+    modes: {
+      trial: {}, // levelId -> { best, medal }
+      rush: { bestTime: 0, clears: 0 },
+      // NG+ / "Overdrive" clears (Evolution Pass 10, §7.3): levelId -> times
+      // cleared at NG+ tempo. Like the trial table it lives apart from
+      // progress.completed — an NG+ clear is a mode record, never a second
+      // story completion. Added inside schema v3 the same way (migrate
+      // rebuilds field by field, so older v3 saves gain the default).
+      ngplus: { clears: {} },
+    },
+    endless: { leaderboard: [], bestScore: 0, bestDistance: 0, runs: 0, daily: { date: "", leaderboard: [] } },
     stats: { deaths: 0, crystals: 0, playTime: 0, kills: 0 },
   };
 }
@@ -63,8 +92,52 @@ export function migrate(raw) {
   const p = s.progress || {};
   const st = s.settings || {};
   const e = s.endless || {};
+  // v2 → v3 (Evolution Pass 5): the meta block is new; older saves simply
+  // have none and get the defaults. Equipped ids are re-validated against
+  // the catalog so a hand-edited or future save can never equip a ghost.
+  const m = s.meta && typeof s.meta === "object" ? s.meta : {};
+  const owned = Array.isArray(m.owned) ? [...new Set(m.owned.filter((x) => typeof x === "string" && itemById(x)))] : [];
+  const equipped = {};
+  for (const slot of ["palette", "trail", "hud"]) {
+    const want = m.equipped && typeof m.equipped === "object" ? m.equipped[slot] : null;
+    const item = typeof want === "string" ? itemById(want) : null;
+    equipped[slot] = item && item.slot === slot && (item.cost === 0 || owned.includes(item.id)) ? item.id : defaultItemFor(slot).id;
+  }
+  // Modes block (Evolution Pass 6): trial entries are kept only when they
+  // carry a sane best time and a real medal (or none yet); anything else a
+  // hand-edited save claims is dropped rather than trusted.
+  const mo = s.modes && typeof s.modes === "object" ? s.modes : {};
+  const trial = {};
+  if (mo.trial && typeof mo.trial === "object") {
+    for (const [id, v] of Object.entries(mo.trial)) {
+      if (!v || typeof v !== "object" || typeof v.best !== "number" || !Number.isFinite(v.best) || v.best <= 0) continue;
+      trial[id] = { best: v.best, medal: ["gold", "silver", "bronze"].includes(v.medal) ? v.medal : null };
+    }
+  }
+  // NG+ clears (Pass 10): kept only as sane per-level counts; anything else
+  // a hand-edited save claims is dropped rather than trusted.
+  const ngplusClears = {};
+  if (mo.ngplus && typeof mo.ngplus === "object" && mo.ngplus.clears && typeof mo.ngplus.clears === "object") {
+    for (const [id, v] of Object.entries(mo.ngplus.clears)) {
+      if (typeof v === "number" && Number.isFinite(v) && v > 0) ngplusClears[id] = Math.floor(v);
+    }
+  }
   const out = {
     version: SAVE_VERSION,
+    modes: {
+      trial,
+      rush: {
+        bestTime: num(mo.rush?.bestTime, 0, 0, 1e9),
+        clears: num(mo.rush?.clears, 0, 0, 1e9),
+      },
+      ngplus: { clears: ngplusClears },
+    },
+    meta: {
+      spent: num(m.spent, 0, 0, 1e9),
+      owned,
+      equipped,
+      stamps: Array.isArray(m.stamps) ? [...new Set(m.stamps.filter((x) => typeof x === "string"))] : [],
+    },
     progress: {
       unlocked: Array.isArray(p.unlocked) && p.unlocked.length ? p.unlocked.filter((x) => typeof x === "string") : d.progress.unlocked,
       completed: typeof p.completed === "object" && p.completed ? p.completed : {},
@@ -87,6 +160,13 @@ export function migrate(raw) {
       bestScore: num(e.bestScore, 0, 0, 1e12),
       bestDistance: num(e.bestDistance, 0, 0, 1e9),
       runs: num(e.runs, 0, 0, 1e9),
+      // Daily-seed board (Pass 6, §7.4): entries count only on their date;
+      // a board stamped with any other date reads as empty and is reset by
+      // the next daily score (see dailyBoard/addDailyScore).
+      daily: {
+        date: typeof e.daily?.date === "string" ? e.daily.date : "",
+        leaderboard: Array.isArray(e.daily?.leaderboard) ? e.daily.leaderboard.filter((r) => r && typeof r.score === "number").slice(0, 10) : [],
+      },
     },
     stats: {
       deaths: num(s.stats?.deaths, 0, 0, 1e9),
@@ -148,18 +228,33 @@ export class SaveManager {
     this.save();
   }
 
-  /** Records a finished level; unlocks the next one. */
+  /** Records a finished level; unlocks the next one.
+   *  Returns the meta earnings of this run (Evolution Pass 5): mastery goal
+   *  ids earned for the first time on this level, and whether the run
+   *  claimed the level's first-S stamp. */
   completeLevel(results, nextId) {
     const P = this.data.progress;
     const prev = P.completed[results.levelId];
     const better = (a, b) => RANKS.indexOf(a) > RANKS.indexOf(b);
+    // Mastery goals (§5.4): union of every goal ever earned on this level;
+    // only the ones this run added are reported back as new.
+    const prevMastery = Array.isArray(prev?.mastery) ? prev.mastery : [];
+    const earned = masteryFor(results);
+    const newMastery = earned.filter((g) => !prevMastery.includes(g));
     P.completed[results.levelId] = {
       bestTime: prev ? Math.min(prev.bestTime, results.time) : results.time,
       bestRank: prev && !better(results.rank, prev.bestRank) ? prev.bestRank : results.rank,
       crystals: Math.max(prev?.crystals || 0, results.crystals),
       crystalsTotal: results.crystalsTotal,
       deaths: results.deaths,
+      mastery: [...new Set([...prevMastery, ...earned])],
     };
+    // S-rank stamp (§5.2): the first S on a level stamps it on the world map.
+    let stampEarned = false;
+    if (results.rank === "S" && !this.data.meta.stamps.includes(results.levelId)) {
+      this.data.meta.stamps.push(results.levelId);
+      stampEarned = true;
+    }
     for (const c of results.chips) if (!P.chips.includes(c)) P.chips.push(c);
     if (nextId && !P.unlocked.includes(nextId)) P.unlocked.push(nextId);
     if (nextId) P.lastLevel = nextId;
@@ -169,6 +264,46 @@ export class SaveManager {
     this.data.stats.kills += results.kills || 0;
     this.data.stats.playTime += results.time;
     this.save();
+    return { newMastery, stampEarned };
+  }
+
+  /* ---------------------------------------------------- Upgrade Cache (§5.1) */
+
+  /** Spendable crystals: everything ever collected minus everything spent. */
+  crystalBalance() {
+    return Math.max(0, this.data.stats.crystals - this.data.meta.spent);
+  }
+
+  owns(itemId) {
+    const item = itemById(itemId);
+    return !!item && (item.cost === 0 || this.data.meta.owned.includes(item.id));
+  }
+
+  /** Buys (and equips) a Cache item. Returns { ok } or { ok:false, reason }. */
+  buyItem(itemId) {
+    const item = itemById(itemId);
+    if (!item) return { ok: false, reason: "unknown" };
+    if (this.owns(item.id)) return { ok: false, reason: "owned" };
+    if (this.crystalBalance() < item.cost) return { ok: false, reason: "funds" };
+    this.data.meta.spent += item.cost;
+    this.data.meta.owned.push(item.id);
+    this.data.meta.equipped[item.slot] = item.id;
+    this.save();
+    return { ok: true };
+  }
+
+  /** Equips an owned item in its slot. Returns false for unowned/unknown ids. */
+  equipItem(itemId) {
+    const item = itemById(itemId);
+    if (!item || !this.owns(item.id)) return false;
+    this.data.meta.equipped[item.slot] = item.id;
+    this.save();
+    return true;
+  }
+
+  /** The catalog item currently equipped in a slot (always a real item). */
+  equippedItem(slot) {
+    return itemById(this.data.meta.equipped[slot]) || defaultItemFor(slot);
   }
 
   /** Inserts an Endless result into the top-10 board; returns its rank (1-based) or 0. */
@@ -177,7 +312,7 @@ export class SaveManager {
     E.runs++;
     E.bestScore = Math.max(E.bestScore, score);
     E.bestDistance = Math.max(E.bestDistance, distance);
-    const entry = { name: String(name || "KAI").toUpperCase().replace(/[^A-Z0-9 ]/g, "").slice(0, 8) || "KAI", score: Math.round(score), distance, date: new Date().toISOString().slice(0, 10) };
+    const entry = { name: cleanName(name), score: Math.round(score), distance, date: new Date().toISOString().slice(0, 10) };
     E.leaderboard.push(entry);
     E.leaderboard.sort((a, b) => b.score - a.score);
     E.leaderboard = E.leaderboard.slice(0, 10);
@@ -195,4 +330,79 @@ export class SaveManager {
   isNewHighScore(score) {
     return score > 0 && score > this.data.endless.bestScore;
   }
+
+  /* ---------------------------------------------------- modes (Pass 6, §7) */
+
+  /** Records a finished Time Trial run. Keeps the best time and the best
+   *  medal ever earned on the level; returns what this run changed. */
+  recordTrial(levelId, time) {
+    const T = this.data.modes.trial;
+    const prev = T[levelId] || null;
+    const medal = medalFor(levelId, time);
+    const isBest = !prev || time < prev.best;
+    const bestMedal = medalRank(medal) > medalRank(prev?.medal) ? medal : prev?.medal || null;
+    T[levelId] = { best: isBest ? time : prev.best, medal: bestMedal };
+    this.save();
+    return { medal, isBest, newMedal: medalRank(medal) > medalRank(prev?.medal) && !!medal, best: T[levelId].best };
+  }
+
+  /** Records a cleared NG+ level (§7.3). Returns the level's clear count,
+   *  the total NG+ clears, and whether this was the level's first clear. */
+  recordNgPlus(levelId) {
+    const C = this.data.modes.ngplus.clears;
+    const firstClear = !C[levelId];
+    C[levelId] = (C[levelId] || 0) + 1;
+    this.save();
+    const total = Object.values(C).reduce((a, b) => a + b, 0);
+    return { clears: C[levelId], total, firstClear };
+  }
+
+  /** Records a cleared Boss Rush. Returns whether it set a new best time. */
+  recordRush(time) {
+    const R = this.data.modes.rush;
+    const isBest = !R.bestTime || time < R.bestTime;
+    if (isBest) R.bestTime = time;
+    R.clears++;
+    this.save();
+    return { isBest, clears: R.clears };
+  }
+
+  /** Today's daily-board entries (empty when the stored board is stale). */
+  dailyBoard(dateKey) {
+    const D = this.data.endless.daily;
+    return D.date === dateKey ? D.leaderboard : [];
+  }
+
+  /** Inserts a Daily-seed Endless result into today's top-10; a board left
+   *  over from another date is reset first. Returns rank (1-based) or 0. */
+  addDailyScore(name, score, distance, dateKey) {
+    const D = this.data.endless.daily;
+    if (D.date !== dateKey) {
+      D.date = dateKey;
+      D.leaderboard = [];
+    }
+    const entry = { name: cleanName(name), score: Math.round(score), distance, date: dateKey };
+    D.leaderboard.push(entry);
+    D.leaderboard.sort((a, b) => b.score - a.score);
+    D.leaderboard = D.leaderboard.slice(0, 10);
+    this.save();
+    const i = D.leaderboard.indexOf(entry);
+    return i >= 0 ? i + 1 : 0;
+  }
+
+  qualifiesDaily(score, dateKey) {
+    const L = this.dailyBoard(dateKey);
+    return score > 0 && (L.length < 10 || score > L[L.length - 1].score);
+  }
+
+  /** True only when `score` beats today's best daily score so far. */
+  isNewDailyBest(score, dateKey) {
+    const L = this.dailyBoard(dateKey);
+    return score > 0 && (L.length === 0 || score > L[0].score);
+  }
+}
+
+/** Leaderboard name rules, shared by the Endless and Daily boards. */
+function cleanName(name) {
+  return String(name || "KAI").toUpperCase().replace(/[^A-Z0-9 ]/g, "").slice(0, 8) || "KAI";
 }

@@ -8,7 +8,7 @@ import { EndlessGenerator, CHUNK_W, CHUNK_H, multiplierFor } from "../levels/end
 import { ProjectilePool, ParticlePool } from "./pools.js";
 import { createEnemy } from "./enemies.js";
 import { createBoss } from "./bosses.js";
-import { createHazards, ChaseWall, electricState } from "./hazards.js";
+import { createHazards, ChaseWall, electricState, ELECTRIC_CYCLE, NGPLUS_HAZARD_FACTOR, ngPlusHazards, scaledElectricCycle } from "./hazards.js";
 import { createRng } from "../engine/rng.js";
 
 /*
@@ -18,6 +18,22 @@ import { createRng } from "../engine/rng.js";
  */
 
 const SPIKES = new Set([T.SPIKE_UP, T.SPIKE_DOWN, T.SPIKE_LEFT, T.SPIKE_RIGHT]);
+
+/**
+ * Death-cause recaps (Evolution Pass 8, plan §9.3): the first time each
+ * cause kills the player in a level attempt, ECHO names the lesson on
+ * respawn. Causes are the strings killPlayer/hazardReturn already record
+ * in scene.deathCause; deaths by plain damage (enemy contact, bolts,
+ * debris) fall under "combat". Once per cause per scene — a player who
+ * has seen the spike lesson doesn't need it on every death.
+ */
+export const DEATH_RECAPS = {
+  spike: "ECHO: SPIKES — they cost a heart and throw you back to safe ground. Look before you land.",
+  lava: "ECHO: LAVA — one touch is fatal. Stay on solid ground, and keep moving.",
+  fall: "ECHO: THE DROP — a fall costs a heart and warps you back to safe ground. Mind the edges; use the walls.",
+  chase: "ECHO: THE WALL — it never stops, so neither can you. Sprint the straights; don't double back.",
+  combat: "ECHO: COMBAT — strike first, dash through shots, and break off to recover at a checkpoint.",
+};
 
 /**
  * Remove elements failing `keep` by compacting the array in place (order
@@ -43,6 +59,22 @@ export function maxHpForLevel(id) {
 export class GameScene {
   constructor(opts = {}) {
     this.mode = opts.mode || "story";
+    // Mode wrappers (Evolution Pass 6, §7): Time Trial carries the target
+    // the HUD delta races; Boss Rush carries the fight index and the time
+    // banked by earlier bosses; a Daily Endless run carries its date key.
+    // All three are presentation/flow flags only — the simulation below is
+    // the story simulation untouched, which is why the baseline battery
+    // must come back identical.
+    this.trial = opts.trial || null; // { target } seconds
+    this.rush = opts.rush || null; // { index, carried } — carried = seconds banked
+    this.dailySeed = opts.daily || null; // "YYYY-MM-DD" for a daily Endless run
+    // NG+ / "Overdrive" (Evolution Pass 10, §7.3): a story replay with the
+    // full ability kit and hazards scaled by NGPLUS_HAZARD_FACTOR. Like the
+    // wrappers above it is a flag on the same simulation — the story path
+    // (ngplus off) is untouched, and the bots' NG+ pressure battery is the
+    // evidence that every hazard kind stays survivable at the new tempo.
+    this.ngplus = !!opts.ngplus;
+    this.electricCycle = this.ngplus ? scaledElectricCycle(NGPLUS_HAZARD_FACTOR) : ELECTRIC_CYCLE;
     this.settings = opts.settings || {};
     this.time = 0;
     this.phase = "play"; // play | dying | complete | failed
@@ -61,8 +93,11 @@ export class GameScene {
     this.bossCine = null; // {name, phase, time, max} — boss phase-change letterbox beat (Evolution Pass 4, §6.1)
     this.camImpulse = 0; // render-only landing camera nudge in px, signed along gravity (Evolution Pass 4, §8.2)
     this.energyRefund = null; // {amount, time} — kill-refund float shown by the HUD (Evolution Pass 3, §2.4)
+    this.heartbeatTimer = 0; // low-HP heartbeat SFX pacing (Evolution Pass 9, §8.4)
     this.externalForce = null;
     this.terminal = null;
+    this.deathCause = null; // set by killPlayer/hazardReturn; "combat" is the damage-death default
+    this.recapsShown = new Set(); // death causes whose §9.3 recap toast already fired this attempt
     this.stats = { time: 0, deaths: 0, crystals: 0, crystalsTotal: 0, chips: [], kills: 0, damageTaken: 0 };
     this.anomaly = { dir: 1, timer: 3.2 };
     this.boss = null;
@@ -102,10 +137,14 @@ export class GameScene {
     this.level = parseLevel(def);
     this.map = this.level.map;
     this.theme = def.world;
-    const abilities = opts.abilities || abilitiesForLevel(id);
+    const abilities = opts.abilities || (this.ngplus ? ALL_ABILITIES : abilitiesForLevel(id));
     this.maxHp = opts.maxHp || maxHpForLevel(id);
     this.respawn = { x: this.level.spawn.x, y: this.level.spawn.y, g: 1, index: -1 };
     this.spawnPlayer(abilities);
+    // Boss Rush life pool (Pass 6): the HP carried in from the previous
+    // fight (plus the intermission refill, added by the shell) replaces
+    // the full heal a fresh scene would start with.
+    if (opts.hp != null) this.player.hp = Math.max(1, Math.min(this.maxHp, Math.round(opts.hp)));
     this.enemies = this.level.enemies.map((e) => createEnemy(e.type, e.x, e.y, this.rng));
     this.crystals = this.level.crystals.map((c) => ({ ...c, taken: false }));
     this.stats.crystalsTotal = this.crystals.length;
@@ -134,7 +173,7 @@ export class GameScene {
       this.boss = createBoss(def.boss, arena, this.rng);
       this.bossActive = false;
     }
-    this.hazards = createHazards(def, this);
+    this.hazards = createHazards(this.ngplus ? { ...def, hazards: ngPlusHazards(def.hazards) } : def, this);
     this.buildWorld();
   }
 
@@ -192,6 +231,13 @@ export class GameScene {
       cols.push(col);
     }
     this.map.appendColumns(cols);
+    // Chunk zones (§3.4 Endless wells, Pass 10): the generator reports them
+    // in chunk tiles; the level's zone list is world tiles + px rects, the
+    // shape parseLevel produces and the renderer's zone pass reads.
+    for (const z of c.zones || []) {
+      const wx = ox + z.x;
+      this.level.zones.push({ type: z.type, x: wx, y: z.y, w: z.w, h: z.h, px: wx * TILE, py: z.y * TILE, pw: z.w * TILE, ph: z.h * TILE });
+    }
     this.level.w = this.map.originX + this.map.w;
     this.endless.chunks++;
   }
@@ -336,6 +382,17 @@ export class GameScene {
     if (this.phase === "play") this.stats.time += dt;
 
     const p = this.player;
+    // Evolution Pass 9 (§8.4): the low-HP heartbeat — the aural half of
+    // the renderer's hp===1 vignette. Paced here in the sim (real dt,
+    // like the vignette's pulse) and queued through sfx() so it inherits
+    // the normal drain; it only sounds in play, alive, at exactly 1 HP.
+    if (this.phase === "play" && !p.dead && p.hp === 1) {
+      this.heartbeatTimer -= dt;
+      if (this.heartbeatTimer <= 0) {
+        this.heartbeatTimer = 1.05;
+        this.sfx("heartbeat");
+      }
+    } else this.heartbeatTimer = 0;
     this.map.update(sdt, this._tileOccupied);
     this.updateMovers(sdt);
     this.updateAnomaly(sdt);
@@ -364,6 +421,9 @@ export class GameScene {
     compactInPlace(this.enemies, (e) => !e.dead);
 
     if (p.dead && this.phase === "play") {
+      // A death the hazard paths didn't label (enemy contact, a bolt,
+      // debris) is a combat death for the §9.3 recap.
+      if (!this.deathCause) this.deathCause = "combat";
       this.phase = "dying";
       this.phaseTime = 0;
       this.stats.deaths++;
@@ -376,6 +436,13 @@ export class GameScene {
         this.phase = "failed";
         this.phaseTime = 0;
         this.message("gameOver", { score: Math.round(this.endless.score), distance: this.endless.best });
+      } else if (this.rush) {
+        // Boss Rush is one life pool (Pass 6): death ends the run — no
+        // respawn, no boss reset. `beaten` is how many bosses fell before
+        // this one; the shell adds this fight's time to the banked total.
+        this.phase = "failed";
+        this.phaseTime = 0;
+        this.message("rushOver", { beaten: this.rush.index, time: this.stats.time });
       } else this.respawnPlayer();
     }
     this.updateCamera(dt);
@@ -755,7 +822,7 @@ export class GameScene {
           return;
         }
         if (SPIKES.has(id)) spike = true;
-        if (id === T.ELECTRIC && electricState(this.time) === "on") {
+        if (id === T.ELECTRIC && electricState(this.time, 0, this.electricCycle) === "on") {
           if (this.damagePlayer(1, tx * TILE + 8)) {
             this.sfx("zap");
             this.particles.burst(p.cx, p.cy, 14, { colors: ["#9ff", "#fff", "#5ff"], speed: 180, life: 0.3 });
@@ -882,14 +949,30 @@ export class GameScene {
       }
     }
     for (const k of this.checkpoints) {
-      if (!k.active && overlaps(p, k)) {
+      const inside = overlaps(p, k);
+      if (!k.active && inside) {
         for (const o of this.checkpoints) if (o.index < k.index) o.active = true;
         k.active = true;
+        k.wasInside = true;
         this.respawn = { x: k.x + 3, y: k.y + 2 * TILE - 22, g: 1, index: k.index };
         p.hp = p.maxHp;
         this.sfx("checkpoint");
         this.message("toast", { text: "CHECKPOINT" });
         this.particles.burst(k.x + 8, k.y + 4, 20, { colors: ["#5f5", "#fff"], speed: 100, life: 0.5 });
+      } else if (k.active) {
+        // Evolution Pass 9 (§4.3): checkpoint economy. First activation
+        // refills to full (above, unchanged); RE-passing an already
+        // active checkpoint restores +2 HP — but only on entry: the
+        // heal re-arms after the player has fully left, so standing in
+        // the light or straddling its edge can't farm it, and a full
+        // tank gets nothing. Evidence for the change (combat bot's
+        // per-level damage before/after) is in EVOLUTION_PASS_9.md.
+        if (inside && !k.wasInside && p.hp < p.maxHp) {
+          p.hp = Math.min(p.maxHp, p.hp + 2);
+          this.sfx("crystal");
+          this.particles.burst(k.x + 8, k.y + 4, 12, { colors: ["#5f5", "#fff"], speed: 70, life: 0.4 });
+        }
+        k.wasInside = inside;
       }
     }
     this.terminal = null;
@@ -922,8 +1005,16 @@ export class GameScene {
       chips: s.chips.slice(),
       chipsTotal: this.chips.length,
       kills: s.kills,
+      // Carried for the mastery goals (Evolution Pass 5, §5.4): UNTOUCHED
+      // reads this. It was already tracked for the rank calculation.
+      damageTaken: s.damageTaken,
       rank,
       abilities: [...this.player.abilities],
+      // Mode flags (Pass 6): the shell routes trial/rush completions to
+      // their own records instead of the story completion path.
+      trial: !!this.trial,
+      rush: !!this.rush,
+      ngplus: !!this.ngplus,
     };
     this.message("complete", { results: this.results });
   }
@@ -941,6 +1032,14 @@ export class GameScene {
   }
 
   respawnPlayer() {
+    // Death-cause recap (§9.3): name the lesson once per cause, then
+    // clear the cause so the next death is labelled by its own killer.
+    const recap = DEATH_RECAPS[this.deathCause];
+    if (recap && !this.recapsShown.has(this.deathCause)) {
+      this.recapsShown.add(this.deathCause);
+      this.message("toast", { text: recap });
+    }
+    this.deathCause = null;
     const abilities = [...this.player.abilities];
     this.spawnPlayer(abilities);
     this.phase = "play";
@@ -979,6 +1078,8 @@ export class GameScene {
       compactInPlace(this.crystals, (c) => c.x > minX);
       compactInPlace(this.enemies, (e) => e.x > minX - 40);
       compactInPlace(this.anchors, (a) => a.x > minX);
+      // In place on purpose: buildWorld's zoneAt closure holds this array.
+      compactInPlace(this.level.zones, (z) => z.px + z.pw > minX);
     }
   }
 

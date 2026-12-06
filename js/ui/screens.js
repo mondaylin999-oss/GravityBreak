@@ -1,8 +1,10 @@
 import { h } from "./dom.js";
-import { WORLDS, levelsOfWorld, getLevel } from "../levels/levelManager.js";
+import { WORLDS, LEVELS, levelsOfWorld, getLevel } from "../levels/levelManager.js";
 import { ACTIONS, ACTION_LABELS, keyLabel, DEFAULT_BINDINGS } from "../input/input.js";
 import { formatTime } from "../render/renderer.js";
 import { MAP_NODES } from "../render/worldmap.js";
+import { CACHE_ITEMS, CACHE_SLOTS, MASTERY_GOALS, PAR_TIMES, masteryFor, masteryTotal, loreFor } from "../meta.js";
+import { medalThresholds, RUSH_LEVELS, todayKey } from "../modes.js";
 
 /*
  * Menu screens. Each builder returns { el, back? } where `back` is what ESC does on that screen.
@@ -31,15 +33,101 @@ export function mainMenu(game) {
         { class: "menu" },
         hasProgress ? h("button", { onclick: () => game.continueStory() }, `CONTINUE  ${save.progress.lastLevel}`) : null,
         h("button", { onclick: () => game.show("story") }, hasProgress ? "STORY MODE" : "NEW GAME"),
+        h("button", { onclick: () => game.show("modes") }, "MODES"),
         h("button", { onclick: () => game.show("endless") }, "ENDLESS SURVIVAL"),
+        h("button", { onclick: () => game.show("cache") }, "UPGRADE CACHE"),
+        h("button", { onclick: () => game.show("chips") }, "DATA CHIPS"),
         h("button", { onclick: () => game.show("settings") }, "SETTINGS"),
         h("button", { onclick: () => game.show("controls") }, "CONTROLS"),
         h("button", { onclick: () => game.show("credits") }, "CREDITS")
       ),
       game.save.persistent ? null : h("div", { class: "small", style: { color: "#ffcc33" } }, "Storage is unavailable — progress will last only for this session."),
       game.save.recovered ? h("div", { class: "small", style: { color: "#ffcc33" } }, "Your save data was unreadable and has been reset.") : null,
-      h("div", { class: "small" }, `v1.0 · ${save.progress.chips.length} data chips found`)
+      h("div", { class: "small" }, `v1.0 · ${save.progress.chips.length} data chips found · ◆ ${game.save.crystalBalance()} crystals banked · ${save.meta.stamps.length}/15 S-stamps`)
     ),
+  };
+}
+
+/*
+ * Upgrade Cache (Evolution Pass 5, §5.1): lifetime crystals buy horizontal
+ * cosmetics — Kai palettes, trail styles, HUD themes. Nothing here touches
+ * gameplay power; the balance is earned crystals minus what was spent.
+ */
+const SLOT_LABELS = { palette: "KAI PALETTES", trail: "TRAIL STYLES", hud: "HUD THEMES" };
+
+export function cacheScreen(game) {
+  const list = h("div", { class: "cache" });
+  const balance = h("div", { class: "small", style: { color: "#ffcc33" } });
+  const render = () => {
+    balance.textContent = `◆ ${game.save.crystalBalance()} CRYSTALS BANKED — earned for life, spent only here`;
+    list.innerHTML = "";
+    for (const slot of CACHE_SLOTS) {
+      list.append(h("div", { class: "cache-slot" }, SLOT_LABELS[slot]));
+      for (const item of CACHE_ITEMS.filter((i) => i.slot === slot)) {
+        const owned = game.save.owns(item.id);
+        const equipped = game.save.data.meta.equipped[slot] === item.id;
+        const afford = game.save.crystalBalance() >= item.cost;
+        const btn = equipped
+          ? h("button", { class: "on", disabled: true }, "EQUIPPED")
+          : owned
+            ? h("button", { onclick: () => { game.save.equipItem(item.id); game.applyCosmetics(); game.audio.play("uiSelect"); render(); } }, "EQUIP")
+            : h("button", { disabled: !afford, onclick: () => { const r = game.save.buyItem(item.id); game.audio.play(r.ok ? "upgrade" : "deny"); if (r.ok) game.applyCosmetics(); render(); } }, afford ? `BUY ◆${item.cost}` : `◆${item.cost}`);
+        list.append(
+          h("div", { class: "cache-row" },
+            h("div", { class: "cache-info" }, h("div", {}, item.name), h("div", { class: "small" }, item.desc)),
+            btn
+          )
+        );
+      }
+    }
+  };
+  render();
+  return {
+    el: h(
+      "div",
+      { class: "screen solid" },
+      h("h2", {}, "UPGRADE CACHE"),
+      balance,
+      h("div", { class: "panel scroll" }, list),
+      h("div", { class: "small" }, "Looks only — nothing in the Cache changes Kai's power. Replaying levels banks more crystals; mastery goals are the fastest route."),
+      h("div", { class: "menu row" }, h("button", { onclick: () => game.show("main") }, "BACK"))
+    ),
+    back: () => game.show("main"),
+  };
+}
+
+/*
+ * Chip reader (Evolution Pass 5, §5.3): every recovered data chip decrypts
+ * one fragment of the NOVA archive. Unrecovered chips show where they hide.
+ */
+export function chipReaderScreen(game) {
+  const found = game.save.data.progress.chips;
+  const list = h("div", { class: "lore" });
+  for (const def of LEVELS) {
+    const ids = found.filter((c) => c.startsWith(def.id + ":")).sort();
+    const total = game.chipsInLevel(def.id);
+    if (!total) continue;
+    list.append(h("div", { class: "cache-slot" }, `${def.id} ${def.name} — ${ids.length}/${total}`));
+    for (let i = 0; i < total; i++) {
+      const id = `${def.id}:chip${i}`;
+      const lore = found.includes(id) ? loreFor(id) : null;
+      list.append(
+        lore
+          ? h("div", { class: "lore-entry" }, h("div", { class: "lore-title" }, lore.title), h("p", { class: "small" }, lore.text))
+          : h("div", { class: "lore-entry locked" }, h("div", { class: "lore-title" }, "▓▓▓ UNRECOVERED FRAGMENT"), h("p", { class: "small" }, `A data chip is still hidden in ${def.id} ${def.name}.`))
+      );
+    }
+  }
+  return {
+    el: h(
+      "div",
+      { class: "screen solid" },
+      h("h2", {}, "DATA CHIPS"),
+      h("div", { class: "small", style: { color: "#ffcc33" } }, `${found.length}/28 FRAGMENTS DECRYPTED — ECHO'S ARCHIVE`),
+      h("div", { class: "panel scroll" }, list),
+      h("div", { class: "menu row" }, h("button", { onclick: () => game.show("main") }, "BACK"))
+    ),
+    back: () => game.show("main"),
   };
 }
 
@@ -68,11 +156,15 @@ export function storyMenu(game) {
     const chipsFound = P.chips.filter((c) => c.startsWith(id + ":")).length;
     title.textContent = `${id}  ${open ? def.name : "LOCKED"}`;
     meta.innerHTML = "";
+    // Mastery progress (Pass 5, §5.4): goals earned on this level, of the
+    // ones that can apply to it (boss levels have no crystal/chip goals).
+    const mTotal = masteryTotal(done?.crystalsTotal ?? 0, chipsTotal);
+    const mDone = done && Array.isArray(done.mastery) ? done.mastery.length : 0;
     meta.append(
       h("span", { class: "w" }, `WORLD ${world.id} · ${world.name}${def.boss ? " · BOSS" : ""}`),
       open
         ? done
-          ? h("span", {}, "RANK ", h("b", { class: "rank" }, done.bestRank), `  ·  BEST ${formatTime(done.bestTime)}  ·  ◆ ${done.crystals}/${done.crystalsTotal}  ·  CHIPS ${chipsFound}/${chipsTotal}`)
+          ? h("span", {}, "RANK ", h("b", { class: "rank" }, done.bestRank), `  ·  BEST ${formatTime(done.bestTime)}  ·  ◆ ${done.crystals}/${done.crystalsTotal}  ·  CHIPS ${chipsFound}/${chipsTotal}  ·  MASTERY ${mDone}/${mTotal}${game.save.data.meta.stamps.includes(id) ? "  ·  ★ S-STAMP" : ""}`)
           : h("span", {}, def.boss ? "Defeat the boss to continue." : `Not cleared yet  ·  CHIPS ${chipsFound}/${chipsTotal}`)
         : h("span", {}, "Finish the previous level to unlock.")
     );
@@ -99,6 +191,8 @@ export function storyMenu(game) {
 
 export function endlessMenu(game) {
   const E = game.save.data.endless;
+  const today = todayKey();
+  const daily = game.save.dailyBoard(today);
   return {
     el: h(
       "div",
@@ -107,9 +201,227 @@ export function endlessMenu(game) {
       h("div", { class: "small" }, "Run as far as you can. Every chunk is generated and checked to be passable. Stay unhurt to raise your multiplier (up to x5)."),
       h("div", { class: "panel" }, leaderboard(E.leaderboard)),
       h("div", { class: "small" }, `Best distance ${E.bestDistance}m · ${E.runs} runs`),
-      h("div", { class: "menu row" }, h("button", { onclick: () => game.startEndless() }, "START RUN"), h("button", { onclick: () => game.show("main") }, "BACK"))
+      h("div", { class: "menu row" }, h("button", { onclick: () => game.startEndless() }, "START RUN"), h("button", { onclick: () => game.show("main") }, "BACK")),
+      h("h2", { style: { marginTop: "10px" } }, "DAILY RUN"),
+      h("div", { class: "small" }, `One shared layout for everyone today (${today}) — same seed, same chunks, its own board.`),
+      daily.length ? h("div", { class: "panel" }, leaderboard(daily)) : h("div", { class: "small" }, "No daily runs yet today. Set the first one."),
+      h("div", { class: "menu row" }, h("button", { onclick: () => game.startEndless(true) }, `DAILY RUN · ${today}`))
     ),
     back: () => game.show("main"),
+  };
+}
+
+/*
+ * Modes hub (Evolution Pass 6, §7): Time Trial, Boss Rush and the Daily
+ * Endless live here. The modes reuse the story scenes untouched — they are
+ * new ways to replay what exists, not new balance.
+ */
+export function modesScreen(game) {
+  const M = game.save.data.modes;
+  const medals = Object.values(M.trial).filter((t) => t.medal).length;
+  const golds = Object.values(M.trial).filter((t) => t.medal === "gold").length;
+  const storyDone = game.save.data.progress.storyComplete;
+  const ngTotal = Object.values(M.ngplus.clears).reduce((a, b) => a + b, 0);
+  return {
+    el: h(
+      "div",
+      { class: "screen dim" },
+      h("h2", {}, "MODES"),
+      h("div", { class: "small" }, "Mastery modes for cleared ground. Story progress, ranks and mastery are untouched by anything here."),
+      h(
+        "div",
+        { class: "menu" },
+        h("button", { onclick: () => game.show("trial") }, "TIME TRIAL"),
+        h("button", { onclick: () => game.startBossRush() }, "BOSS RUSH"),
+        h("button", { onclick: () => game.show("endless") }, "DAILY ENDLESS"),
+        storyDone ? h("button", { onclick: () => game.show("ngplus") }, "OVERDRIVE — NG+") : null
+      ),
+      h("div", { class: "small" }, `Trial medals: ${medals} earned (${golds} gold) · Boss Rush: ${M.rush.clears ? `cleared ${M.rush.clears}× · best ${formatTime(M.rush.bestTime)}` : "never cleared"}`),
+      h("div", { class: "small" }, storyDone ? `Overdrive: ${ngTotal ? `${ngTotal} level clears at NG+ tempo` : "unlocked — the story again, full kit, hazards +25%"}` : "Overdrive (NG+) unlocks when the story is complete."),
+      h("div", { class: "menu row" }, h("button", { onclick: () => game.show("main") }, "BACK"))
+    ),
+    back: () => game.show("main"),
+  };
+}
+
+/*
+ * NG+ / "Overdrive" (Evolution Pass 10, §7.3): the story again with the
+ * full ability kit from level 1 and every hazard at +25% tempo. Unlocked
+ * by completing the story; clears are mode records only (modes.ngplus),
+ * so story ranks, chips and mastery are never re-farmed here.
+ */
+export function ngplusScreen(game) {
+  const P = game.save.data.progress;
+  const C = game.save.data.modes.ngplus.clears;
+  const list = h("div", { class: "cache" });
+  for (const def of LEVELS) {
+    if (!P.unlocked.includes(def.id)) continue;
+    const n = C[def.id] || 0;
+    list.append(
+      h(
+        "div",
+        { class: "cache-row" },
+        h(
+          "div",
+          { class: "cache-info" },
+          h("div", {}, `${def.id} ${def.name}`),
+          h("div", { class: "small" }, n ? `CLEARED ${n}× AT NG+` : "NOT CLEARED AT NG+ YET")
+        ),
+        h("button", { onclick: () => game.startNgPlus(def.id) }, "PLAY NG+")
+      )
+    );
+  }
+  return {
+    el: h(
+      "div",
+      { class: "screen solid" },
+      h("h2", {}, "OVERDRIVE — NG+"),
+      h("div", { class: "small" }, "The whole story again with every ability from the start — and every hazard running 25% faster: chase walls, lava, debris, gunships and the electric grid. Clears are recorded here only; story progress is untouched."),
+      h("div", { class: "panel scroll" }, list),
+      h("div", { class: "menu row" }, h("button", { onclick: () => game.show("modes") }, "BACK"))
+    ),
+    back: () => game.show("modes"),
+  };
+}
+
+export function ngplusResultsScreen(game, r) {
+  const def = getLevel(r.levelId);
+  return {
+    el: h(
+      "div",
+      { class: "screen dim" },
+      h("h2", {}, "OVERDRIVE CLEAR"),
+      h("div", { class: "small" }, `${def.id} ${def.name} — at NG+ tempo`),
+      h("div", { class: "bigrank" }, r.rank),
+      r.firstClear ? h("div", { class: "small", style: { color: "#ffcc33" } }, "FIRST NG+ CLEAR OF THIS LEVEL") : null,
+      h(
+        "div",
+        { class: "stats" },
+        h("span", {}, "TIME"),
+        h("span", {}, formatTime(r.time)),
+        h("span", {}, "DEATHS"),
+        h("span", {}, String(r.deaths)),
+        h("span", {}, "LEVEL CLEARS"),
+        h("span", {}, `${r.clears}×`),
+        h("span", {}, "TOTAL NG+ CLEARS"),
+        h("span", {}, String(r.total))
+      ),
+      h("div", { class: "menu row" }, h("button", { onclick: () => game.startNgPlus(r.levelId) }, "RETRY"), h("button", { onclick: () => game.show("ngplus") }, "LEVELS"), h("button", { onclick: () => game.show("modes") }, "MODES"))
+    ),
+    back: () => game.show("ngplus"),
+  };
+}
+
+const MEDAL_LABEL = { gold: "★ GOLD", silver: "★ SILVER", bronze: "★ BRONZE" };
+
+export function trialScreen(game) {
+  const P = game.save.data.progress;
+  const T = game.save.data.modes.trial;
+  const list = h("div", { class: "cache" });
+  for (const def of LEVELS) {
+    if (!P.unlocked.includes(def.id)) continue;
+    const t = T[def.id];
+    const th = medalThresholds(def.id);
+    list.append(
+      h(
+        "div",
+        { class: "cache-row" },
+        h(
+          "div",
+          { class: "cache-info" },
+          h("div", {}, `${def.id} ${def.name}`),
+          h("div", { class: "small" }, t ? `BEST ${formatTime(t.best)}${t.medal ? ` · ${MEDAL_LABEL[t.medal]}` : ""}` : `GOLD ${formatTime(th.gold)} · SILVER ${formatTime(th.silver)} · BRONZE ${formatTime(th.bronze)}`)
+        ),
+        h("button", { onclick: () => game.startTrial(def.id) }, "RACE")
+      )
+    );
+  }
+  return {
+    el: h(
+      "div",
+      { class: "screen solid" },
+      h("h2", {}, "TIME TRIAL"),
+      h("div", { class: "small" }, "Race the clock on any unlocked level. The HUD delta runs against your best time — or par, until you set one. Medals: gold at par, silver and bronze behind it."),
+      h("div", { class: "panel scroll" }, list),
+      h("div", { class: "menu row" }, h("button", { onclick: () => game.show("modes") }, "BACK"))
+    ),
+    back: () => game.show("modes"),
+  };
+}
+
+export function trialResultsScreen(game, r) {
+  const def = getLevel(r.levelId);
+  const th = medalThresholds(r.levelId);
+  return {
+    el: h(
+      "div",
+      { class: "screen dim" },
+      h("h2", {}, "TIME TRIAL"),
+      h("div", { class: "small" }, `${def.id} ${def.name}`),
+      r.medal ? h("div", { class: "bigrank" }, MEDAL_LABEL[r.medal]) : h("div", { class: "bigrank" }, "—"),
+      r.newMedal ? h("div", { class: "small", style: { color: "#ffcc33" } }, "NEW MEDAL SEALED") : null,
+      h(
+        "div",
+        { class: "stats" },
+        h("span", {}, "TIME"),
+        h("span", {}, formatTime(r.time) + (r.isBest ? "  NEW BEST" : "")),
+        h("span", {}, "TARGET"),
+        h("span", {}, formatTime(r.target)),
+        h("span", {}, "GOLD"),
+        h("span", {}, formatTime(th.gold)),
+        h("span", {}, "SILVER"),
+        h("span", {}, formatTime(th.silver)),
+        h("span", {}, "BRONZE"),
+        h("span", {}, formatTime(th.bronze))
+      ),
+      h("div", { class: "menu row" }, h("button", { onclick: () => game.startTrial(r.levelId) }, "RETRY"), h("button", { onclick: () => game.show("trial") }, "LEVELS"), h("button", { onclick: () => game.show("modes") }, "MODES"))
+    ),
+    back: () => game.show("trial"),
+  };
+}
+
+export function rushOverScreen(game, data) {
+  return {
+    el: h(
+      "div",
+      { class: "screen dim" },
+      h("h2", {}, "RUSH OVER"),
+      h("div", { class: "small" }, `The life pool ran dry at boss ${data.beaten + 1} of ${RUSH_LEVELS.length}.`),
+      h(
+        "div",
+        { class: "stats" },
+        h("span", {}, "BOSSES DOWN"),
+        h("span", {}, `${data.beaten} / ${RUSH_LEVELS.length}`),
+        h("span", {}, "TOTAL TIME"),
+        h("span", {}, formatTime(data.time))
+      ),
+      h("div", { class: "menu row" }, h("button", { onclick: () => game.startBossRush() }, "TRY AGAIN"), h("button", { onclick: () => game.show("modes") }, "MODES"), h("button", { onclick: () => game.show("main") }, "MAIN MENU"))
+    ),
+    back: () => game.show("modes"),
+  };
+}
+
+export function rushVictoryScreen(game, data) {
+  const R = game.save.data.modes.rush;
+  return {
+    el: h(
+      "div",
+      { class: "screen dim" },
+      h("h2", {}, "BOSS RUSH CLEAR"),
+      h("div", { class: "small" }, "All three bosses, one life pool. NOVA's finest, recycled."),
+      h(
+        "div",
+        { class: "stats" },
+        h("span", {}, "TOTAL TIME"),
+        h("span", {}, formatTime(data.time) + (data.isBest ? "  NEW BEST" : "")),
+        h("span", {}, "BEST TIME"),
+        h("span", {}, formatTime(R.bestTime)),
+        h("span", {}, "CLEARS"),
+        h("span", {}, String(R.clears))
+      ),
+      h("div", { class: "menu row" }, h("button", { onclick: () => game.startBossRush() }, "RUN IT AGAIN"), h("button", { onclick: () => game.show("modes") }, "MODES"), h("button", { onclick: () => game.show("main") }, "MAIN MENU"))
+    ),
+    back: () => game.show("modes"),
   };
 }
 
@@ -246,6 +558,7 @@ export function controlsScreen(game, from = "main") {
       h("div", { class: "panel scroll" }, grid),
       h("div", { class: "small" }, "Click a key slot, then press the new key. Gamepad: A jump · X attack · Y shot · B dash · LB gravity · RB grapple · triggers sprint."),
       h("div", { class: "small" }, "Aim melee and shots with ↑, or ↓ in mid-air — a down-stab bounces off enemies. Land 3 melee hits in a row (without taking damage) for a finisher. Hold the shot button after firing to charge a piercing bolt."),
+      h("div", { class: "small" }, "Every crystal you collect is banked for life — spend them in the UPGRADE CACHE (main menu) on new looks for Kai. Data chips decrypt story fragments in DATA CHIPS. Each level also hides mastery goals: no damage, no deaths, under par time, everything collected."),
       h(
         "div",
         { class: "menu row" },
@@ -254,6 +567,7 @@ export function controlsScreen(game, from = "main") {
           {
             onclick: () => {
               game.input.setBindings(structuredClone(DEFAULT_BINDINGS));
+              game.renderer.bindings = game.input.bindings;
               game.save.data.settings.bindings = null;
               game.save.save();
               render();
@@ -321,6 +635,11 @@ export function resultsScreen(game, r) {
   const def = getLevel(r.levelId);
   const best = game.save.data.progress.completed[r.levelId];
   const next = game.nextLevelId;
+  // Mastery goals for this run (Pass 5, §5.4): what this run earned, what
+  // the level still offers, and which of them were first-time earns.
+  const runGoals = masteryFor(r);
+  const keptGoals = best && Array.isArray(best.mastery) ? best.mastery : [];
+  const goalRows = MASTERY_GOALS.filter((g) => g.id !== "crystals" || r.crystalsTotal > 0).filter((g) => g.id !== "chips" || r.chipsTotal > 0);
   return {
     el: h(
       "div",
@@ -328,6 +647,7 @@ export function resultsScreen(game, r) {
       h("h2", {}, def.boss ? "BOSS DEFEATED" : "LEVEL COMPLETE"),
       h("div", { class: "small" }, `${def.id} ${def.name}`),
       h("div", { class: "bigrank" }, r.rank),
+      r.stampEarned ? h("div", { class: "small", style: { color: "#ffcc33" } }, "★ FIRST S-RANK — STAMP SEALED ON THE WORLD MAP") : null,
       h(
         "div",
         { class: "stats" },
@@ -342,6 +662,20 @@ export function resultsScreen(game, r) {
         h("span", {}, "ENEMIES"),
         h("span", {}, String(r.kills))
       ),
+      h(
+        "div",
+        { class: "goals" },
+        h("div", { class: "small", style: { color: "#ffcc33" } }, `MASTERY ${keptGoals.length}/${goalRows.length}`),
+        ...goalRows.map((g) =>
+          h(
+            "div",
+            { class: "goal" + (runGoals.includes(g.id) ? " got" : "") },
+            h("span", {}, runGoals.includes(g.id) ? "✓" : keptGoals.includes(g.id) ? "✓" : "·"),
+            h("span", {}, g.label + (g.id === "speed" ? ` (${formatTime(PAR_TIMES[r.levelId])})` : "")),
+            h("span", { class: "small" }, (r.newMastery || []).includes(g.id) ? "NEW!" : runGoals.includes(g.id) ? "" : g.hint)
+          )
+        )
+      ),
       h("div", { class: "menu row" }, next ? h("button", { onclick: () => game.startLevel(next) }, "NEXT LEVEL") : null, h("button", { onclick: () => game.startLevel(r.levelId) }, "RETRY"), h("button", { onclick: () => game.show("story") }, "STORY MENU"))
     ),
     back: () => game.show("story"),
@@ -349,21 +683,25 @@ export function resultsScreen(game, r) {
 }
 
 export function gameOverScreen(game, data) {
-  const qualifies = game.save.qualifies(data.score);
+  // A daily run (Pass 6, §7.4) submits to today's board instead of the
+  // all-time one; everything else about the screen is shared.
+  const daily = data.daily || null;
+  const board = () => (daily ? game.save.dailyBoard(daily) : game.save.data.endless.leaderboard);
+  const qualifies = daily ? game.save.qualifiesDaily(data.score, daily) : game.save.qualifies(data.score);
   // Read the pre-run best now, before anything on this screen can update it:
   // "NEW HIGH SCORE" is only honest when this run actually beat it. Making
   // the top-10 board (qualifies) is a weaker claim and gets its own label.
-  const newHigh = game.save.isNewHighScore(data.score);
-  const boardWrap = h("div", { class: "panel" }, leaderboard(game.save.data.endless.leaderboard));
+  const newHigh = daily ? game.save.isNewDailyBest(data.score, daily) : game.save.isNewHighScore(data.score);
+  const boardWrap = h("div", { class: "panel" }, leaderboard(board()));
   let submitted = false;
   const name = h("input", { class: "name", maxlength: 8, value: game.lastName || "KAI", "aria-label": "Your name" });
   const submit = () => {
     if (submitted) return;
     submitted = true;
     game.lastName = name.value;
-    const rank = game.save.addEndlessScore(name.value, data.score, data.distance);
+    const rank = daily ? game.save.addDailyScore(name.value, data.score, data.distance, daily) : game.save.addEndlessScore(name.value, data.score, data.distance);
     boardWrap.innerHTML = "";
-    boardWrap.appendChild(leaderboard(game.save.data.endless.leaderboard, rank - 1));
+    boardWrap.appendChild(leaderboard(board(), rank - 1));
     entry.classList.add("hidden");
     game.audio.play("uiSelect");
   };
@@ -385,7 +723,7 @@ export function gameOverScreen(game, data) {
     e.stopPropagation();
     if (e.key === "Enter") submit();
   });
-  if (!qualifies) {
+  if (!qualifies && !daily) {
     game.save.data.endless.runs++;
     game.save.data.endless.bestDistance = Math.max(game.save.data.endless.bestDistance, data.distance);
     game.save.save();
@@ -401,13 +739,14 @@ export function gameOverScreen(game, data) {
       "div",
       { class: "screen dim" },
       h("h2", {}, "RUN OVER"),
+      daily ? h("div", { class: "small", style: { color: "#ffcc33" } }, `DAILY RUN · ${daily}`) : null,
       h("div", { class: "stats" }, h("span", {}, "SCORE"), h("span", {}, String(data.score)), h("span", {}, "DISTANCE"), h("span", {}, `${data.distance}m`)),
       entry,
       boardWrap,
       h(
         "div",
         { class: "menu row" },
-        h("button", { onclick: () => { if (qualifies) submit(); game.startEndless(); } }, "RUN AGAIN"),
+        h("button", { onclick: () => { if (qualifies) submit(); game.startEndless(!!daily); } }, "RUN AGAIN"),
         h("button", { onclick: () => { if (qualifies) submit(); game.show("endless"); } }, "MENU")
       )
     ),

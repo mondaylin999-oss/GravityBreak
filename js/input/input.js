@@ -49,6 +49,41 @@ export function keyLabel(code) {
   return map[code] || code;
 }
 
+/**
+ * Binding-aware prompt text (Evolution Pass 8, plan §9.2): tutorial copy
+ * (terminals, dialogue) is authored against the DEFAULT key names — SPACE,
+ * SHIFT, "press G", "A/D", "UP/DOWN". When the player has rebound an
+ * action, swap the authored name for their actual primary key so prompts
+ * never lie about what to press. Actions still on their defaults are left
+ * byte-identical, so unrebound players see the authored text exactly.
+ */
+export function swapKeyNames(text, bindings) {
+  if (!text || !bindings) return text;
+  const primary = (a) => (bindings[a] || [])[0];
+  const changed = (a) => !!primary(a) && primary(a) !== (DEFAULT_BINDINGS[a] || [])[0];
+  let out = text;
+  if (changed("left") || changed("right")) {
+    out = out.replaceAll("A/D", `${keyLabel(primary("left"))}/${keyLabel(primary("right"))}`);
+  }
+  if (changed("up") || changed("down")) {
+    out = out.replaceAll("UP/DOWN", `${keyLabel(primary("up"))}/${keyLabel(primary("down"))}`);
+  }
+  if (changed("jump")) out = out.replaceAll("SPACE", keyLabel(primary("jump")));
+  if (changed("sprint")) out = out.replaceAll("SHIFT", keyLabel(primary("sprint")));
+  const press = (letter, action) => {
+    if (!changed(action)) return;
+    out = out.replace(new RegExp(`\\b(press|Press) ${letter}\\b`, "g"), (m, p1) => `${p1} ${keyLabel(primary(action))}`);
+  };
+  press("G", "gravity");
+  press("E", "grapple");
+  press("F", "dash");
+  press("K", "shot");
+  press("J", "melee");
+  press("S", "down");
+  if (changed("shot")) out = out.replace(/\bkeep K held\b/, `keep ${keyLabel(primary("shot"))} held`);
+  return out;
+}
+
 export class Input {
   constructor(target = window) {
     this.bindings = structuredClone(DEFAULT_BINDINGS);

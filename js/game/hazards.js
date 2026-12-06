@@ -197,12 +197,39 @@ export class RisingLava {
 
 /** Shared timer for electric conduits: 1.3s off, 0.45s flickering warning, 0.9s live. */
 export const ELECTRIC_CYCLE = { off: 1.3, warn: 0.45, on: 0.9 };
-export function electricState(time, column = 0) {
-  const period = ELECTRIC_CYCLE.off + ELECTRIC_CYCLE.warn + ELECTRIC_CYCLE.on;
+export function electricState(time, column = 0, cycle = ELECTRIC_CYCLE) {
+  const period = cycle.off + cycle.warn + cycle.on;
   const t = (time + (column % 2) * 0.0) % period;
-  if (t < ELECTRIC_CYCLE.off) return "off";
-  if (t < ELECTRIC_CYCLE.off + ELECTRIC_CYCLE.warn) return "warn";
+  if (t < cycle.off) return "off";
+  if (t < cycle.off + cycle.warn) return "warn";
   return "on";
+}
+
+/* ------------------------------------------------------------------ NG+ / "Overdrive" (§7.3)
+ * NG+ replays the story with the full ability kit and faster hazards.
+ * Hazard speed is not one parameter — each kind carries its own constants —
+ * so the scaling lives here, next to the classes it feeds, as one pure
+ * function the scene and the verification bots share: speeds multiply by
+ * the factor, rates (spawn/fire intervals, the electric cycle) divide by
+ * it, and delays — the grace before a hazard starts — never shrink. The
+ * input block is never mutated, so a level def stays the story def.
+ */
+export const NGPLUS_HAZARD_FACTOR = 1.25;
+
+export function ngPlusHazards(h) {
+  if (!h) return h;
+  const F = NGPLUS_HAZARD_FACTOR;
+  const out = { ...h };
+  if (h.chase) out.chase = { ...h.chase, speed: (h.chase.speed || 90) * F, ramp: (h.chase.ramp || 0) * F };
+  if (h.risingLava) out.risingLava = { ...h.risingLava, speed: (h.risingLava.speed || 12) * F };
+  if (h.debris) out.debris = { ...h.debris, interval: (h.debris.interval || 2) / F };
+  if (h.helicopter) out.helicopter = { ...h.helicopter, fireInterval: (h.helicopter.fireInterval || 2.4) / F };
+  return out;
+}
+
+/** The electric cycle at NG+ tempo: every phase divides by the factor. */
+export function scaledElectricCycle(f = NGPLUS_HAZARD_FACTOR) {
+  return { off: ELECTRIC_CYCLE.off / f, warn: ELECTRIC_CYCLE.warn / f, on: ELECTRIC_CYCLE.on / f };
 }
 
 export function createHazards(def, scene) {

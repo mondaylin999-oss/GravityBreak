@@ -58,6 +58,10 @@ const SFX = {
   bossPhase: { type: "sawtooth", f0: 120, f1: 60, dur: 0.7, vol: 0.25, f2: 90 },
   bossRoar: { type: "sawtooth", f0: 95, f1: 42, dur: 0.8, vol: 0.3, noise: 0.6, f2: 58 },
   bossDeath: { type: "sawtooth", f0: 400, f1: 30, dur: 2.0, vol: 0.3, noise: 0.5 },
+  // Evolution Pass 9 (§8.4): the low-HP heartbeat — a lub-dub pair of
+  // low sine thumps (the `beats` offsets), paced by the scene at ~1.05 s
+  // while the player is at 1 HP, matching the vignette's pulse.
+  heartbeat: { type: "sine", f0: 64, f1: 36, dur: 0.14, vol: 0.42, beats: [0, 0.26] },
   teleport: { type: "sine", f0: 1500, f1: 300, dur: 0.25, vol: 0.14 },
   orb: { type: "sine", f0: 600, f1: 300, dur: 0.15, vol: 0.14 },
   tick: { type: "square", f0: 1800, f1: 1800, dur: 0.02, vol: 0.05 },
@@ -113,6 +117,11 @@ export class AudioSystem {
     this.nextTime = 0;
     this.timer = null;
     this.lastPlay = {};
+    // Evolution Pass 9 (§8.5): music intensity layer — an extra
+    // percussion voice routed through its own gain node, crossfaded by
+    // setIntensity(). Stored pre-unlock like `wanted`, applied on unlock.
+    this.intensity = 0;
+    this.intensityGain = null;
   }
 
   get unlocked() {
@@ -133,6 +142,11 @@ export class AudioSystem {
     this.master = c.createGain();
     this.musicGain = c.createGain();
     this.sfxGain = c.createGain();
+    // §8.5: the intensity layer feeds the music bus through its own
+    // gain, so the layer can crossfade without touching the track.
+    this.intensityGain = c.createGain();
+    this.intensityGain.gain.value = this.intensity * 0.85;
+    this.intensityGain.connect(this.musicGain);
     this.musicGain.connect(this.master);
     this.sfxGain.connect(this.master);
     this.master.connect(this.comp);
@@ -164,6 +178,16 @@ export class AudioSystem {
     this.lastPlay[name] = now;
     if (r.arp) {
       r.arp.forEach((n, i) => this.tone(r.type, NOTE(n), NOTE(n), r.step * 1.4, r.vol, now + i * r.step, this.sfxGain));
+      return;
+    }
+    if (r.beats) {
+      // Multi-thump recipes (the §8.4 heartbeat): the same tone struck
+      // again at each offset in `beats` (seconds from the first).
+      for (const off of r.beats) {
+        this.tone(r.type, r.f0, r.f1, r.dur, r.vol, now + off, this.sfxGain);
+        if (r.f2) this.tone("sine", r.f2, r.f2 * 0.8, r.dur, r.vol * 0.4, now + off, this.sfxGain);
+        if (r.noise) this.noise(now + off, r.dur, r.vol * r.noise, 2000, 300, this.sfxGain);
+      }
       return;
     }
     if (r.noiseOnly) {
@@ -217,6 +241,21 @@ export class AudioSystem {
     const f = v.pitch * (1 + (Math.random() - 0.5) * v.jitter);
     this.tone(v.type, f, f * v.bend, v.dur, v.vol, now, this.sfxGain);
     if (v.noise) this.noise(now, v.dur, v.vol * v.noise, 1600, 400, this.sfxGain);
+  }
+
+  /* ------------------------------------------------- music intensity (§8.5) */
+  /**
+   * Set the intensity layer's level (0 = absent, 1 = full). The gain
+   * ramps with a ~0.35 s time constant, so state changes crossfade
+   * instead of switching. Safe before unlock: the level is stored and
+   * applied when the graph is built. Repeated calls at the same level
+   * are free (no new ramp is scheduled).
+   */
+  setIntensity(v) {
+    const level = Math.max(0, Math.min(1, v));
+    if (level === this.intensity) return;
+    this.intensity = level;
+    if (this.ctx && this.intensityGain) this.intensityGain.gain.setTargetAtTime(level * 0.85, this.ctx.currentTime, 0.35);
   }
 
   /* ---------------------------------------------------------------- music sequencer */
@@ -275,7 +314,35 @@ export class AudioSystem {
     if (d === "K") this.tone("sine", 150, 40, 0.18, 0.5, t, out);
     else if (d === "S") this.noise(t, 0.12, 0.22, 3500, 900, out);
     else if (d === "h") this.noise(t, 0.03, 0.08, 9000, 0, out);
+    // intensity layer (§8.5): off-beat hats, a four-on-the-floor kick
+    // and a ghost snare, all through the intensity gain — silent at
+    // intensity 0, thickening any track's groove as it rises.
+    if (this.intensityGain) {
+      const hits = intensityHits(step);
+      if (hits.hat) this.noise(t, 0.03, 0.06, 9000, 0, this.intensityGain);
+      if (hits.kick) this.tone("sine", 130, 44, 0.14, 0.4, t, this.intensityGain);
+      if (hits.ghost) this.noise(t, 0.09, 0.1, 3200, 900, this.intensityGain);
+    }
   }
+}
+
+/**
+ * The §8.5 intensity layer's pattern for one sequencer step: off-beat
+ * hats, a kick on every beat, a ghost snare just before the bar turns.
+ * Pure, so tests can pin the pattern without an AudioContext.
+ */
+export function intensityHits(step) {
+  const s = ((step % 16) + 16) % 16;
+  return { hat: s % 2 === 1, kick: s % 4 === 0, ghost: s === 14 };
+}
+
+/**
+ * Gameplay → music intensity (§8.5): a live boss fight is full
+ * intensity, any nearby live enemy is combat intensity, everything
+ * else rests at zero. Pure; main.js feeds it the scene's state.
+ */
+export function musicIntensity({ boss = false, combat = false } = {}) {
+  return boss ? 1 : combat ? 0.6 : 0;
 }
 
 export const SFX_NAMES = Object.keys(SFX);
