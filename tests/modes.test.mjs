@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { SaveManager, migrate, defaultSave } from "../js/save.js";
+import { modesScreen, resultsScreen } from "../js/ui/screens.js";
 import { PAR_TIMES } from "../js/meta.js";
 import { MEDALS, RUSH_LEVELS, RUSH_REFILL, medalThresholds, medalFor, medalRank, trialDelta, formatDelta, rushNext, todayKey, dailySeedFor } from "../js/modes.js";
 import { getLevel } from "../js/levels/levelManager.js";
@@ -220,4 +221,160 @@ test("trial scene: completion results carry the mode flags for the shell to rout
   story.complete();
   assert.equal(story.results.trial, false);
   assert.equal(story.results.rush, false);
+});
+
+/* -------------------------------------------------- hub & results structure (Round 4, R4-2) */
+
+/*
+ * Minimal DOM shim — just enough of `document` for js/ui/dom.js's h()
+ * to build a screen tree in Node, so the hub/results structure can be
+ * asserted on the real builders instead of on source text.
+ */
+class FakeEl {
+  constructor(tag) {
+    this.tagName = tag.toUpperCase();
+    this.children = [];
+    this.attrs = {};
+    this.listeners = {};
+    this.style = {};
+    this.className = "";
+    this._text = "";
+    this._html = "";
+  }
+  setAttribute(k, v) {
+    this.attrs[k] = v;
+  }
+  addEventListener(k, fn) {
+    (this.listeners[k] ||= []).push(fn);
+  }
+  appendChild(c) {
+    this.children.push(c);
+    return c;
+  }
+  append(...cs) {
+    for (const c of cs) this.appendChild(c);
+  }
+  set textContent(v) {
+    this._text = String(v);
+    this.children = [];
+  }
+  get textContent() {
+    return this._text + this.children.map((c) => c.textContent ?? "").join("");
+  }
+  set innerHTML(v) {
+    this._html = String(v);
+    if (v === "") this.children = [];
+  }
+  get innerHTML() {
+    return this._html;
+  }
+  click() {
+    for (const fn of this.listeners.click || []) fn();
+  }
+}
+globalThis.document = {
+  createElement: (t) => new FakeEl(t),
+  createTextNode: (t) => ({ textContent: String(t) }),
+};
+
+function walk(el, out = []) {
+  out.push(el);
+  for (const c of el.children || []) if (c instanceof FakeEl) walk(c, out);
+  return out;
+}
+const buttonsOf = (root) => walk(root).filter((e) => e.tagName === "BUTTON");
+const buttonByLabel = (root, label) => buttonsOf(root).find((b) => b.textContent === label);
+
+function hubGame(storyComplete) {
+  const data = defaultSave();
+  data.progress.storyComplete = storyComplete;
+  const shown = [];
+  return {
+    shown,
+    save: { data },
+    show: (n) => shown.push(n),
+    startBossRush: () => shown.push("rush"),
+  };
+}
+
+test("modes hub (story unfinished): Echo Trials and Overdrive are visible but locked, with their conditions", () => {
+  const game = hubGame(false);
+  const { el } = modesScreen(game);
+  const echo = buttonByLabel(el, "ECHO TRIALS — LOCKED");
+  assert.ok(echo, "the hub lists an Echo Trials entry before unlock");
+  assert.equal(echo.attrs.disabled, "", "the locked Echo entry is disabled");
+  assert.equal(echo.listeners.click, undefined, "the locked Echo entry has no click handler — it cannot launch");
+  const ng = buttonByLabel(el, "OVERDRIVE — NG+ — LOCKED");
+  assert.ok(ng, "the hub lists an Overdrive entry before unlock");
+  assert.equal(ng.attrs.disabled, "", "the locked Overdrive entry is disabled");
+  assert.equal(ng.listeners.click, undefined, "the locked Overdrive entry has no click handler — it cannot launch");
+  assert.equal(buttonByLabel(el, "ECHO TRIALS"), undefined, "no enabled Echo entry exists before unlock");
+  assert.equal(buttonByLabel(el, "OVERDRIVE — NG+"), undefined, "no enabled Overdrive entry exists before unlock");
+  const text = el.textContent;
+  assert.ok(text.includes("Echo Trials unlock when the story is complete."), "the Echo unlock condition is stated on the hub");
+  assert.ok(text.includes("Overdrive (NG+) unlocks when the story is complete."), "the Overdrive unlock condition is stated on the hub");
+  // Clicking every enabled hub entry never reaches the gated screens.
+  for (const b of buttonsOf(el)) if (b.attrs.disabled === undefined) b.click();
+  assert.ok(!game.shown.includes("echo") && !game.shown.includes("ngplus"), "no enabled hub entry opens a gated screen");
+});
+
+test("modes hub (story complete): Echo Trials and Overdrive are enabled and open their screens", () => {
+  const game = hubGame(true);
+  const { el } = modesScreen(game);
+  const echo = buttonByLabel(el, "ECHO TRIALS");
+  assert.ok(echo, "the unlocked hub lists Echo Trials");
+  assert.equal(echo.attrs.disabled, undefined, "the unlocked Echo entry is enabled");
+  echo.click();
+  assert.deepEqual(game.shown, ["echo"], "the Echo entry opens the Trials hub");
+  const ng = buttonByLabel(el, "OVERDRIVE — NG+");
+  assert.ok(ng, "the unlocked hub lists Overdrive");
+  assert.equal(ng.attrs.disabled, undefined, "the unlocked Overdrive entry is enabled");
+  ng.click();
+  assert.deepEqual(game.shown, ["echo", "ngplus"], "the Overdrive entry opens the NG+ screen");
+  assert.equal(buttonByLabel(el, "ECHO TRIALS — LOCKED"), undefined, "no locked Echo entry remains once unlocked");
+  assert.equal(buttonByLabel(el, "OVERDRIVE — NG+ — LOCKED"), undefined, "no locked Overdrive entry remains once unlocked");
+});
+
+test("modes hub: one Endless door, labelled ENDLESS — the hub no longer promises the daily run", () => {
+  const game = hubGame(false);
+  const { el } = modesScreen(game);
+  const endless = buttonByLabel(el, "ENDLESS");
+  assert.ok(endless, "the hub carries an ENDLESS entry");
+  assert.equal(endless.attrs.disabled, undefined, "the Endless entry is enabled");
+  endless.click();
+  assert.deepEqual(game.shown, ["endless"], "the hub entry opens the same endless screen as the main menu");
+  assert.ok(!buttonsOf(el).some((b) => b.textContent.includes("DAILY")), "no hub entry is labelled with the daily run");
+});
+
+function resultsGame(nextLevelId) {
+  const data = defaultSave();
+  const calls = [];
+  return {
+    calls,
+    nextLevelId,
+    save: { data },
+    show: (n) => calls.push(["show", n]),
+    startLevel: (id) => calls.push(["startLevel", id]),
+  };
+}
+const RESULTS_R = { levelId: "1-1", rank: "A", time: 50, deaths: 0, kills: 3, crystals: 5, crystalsTotal: 26, chips: [], chipsTotal: 2, damageTaken: 4 };
+
+test("story results: MAIN MENU exit alongside RETRY / STORY MENU / NEXT LEVEL", () => {
+  const game = resultsGame("1-2");
+  const { el } = resultsScreen(game, RESULTS_R);
+  for (const label of ["NEXT LEVEL", "RETRY", "STORY MENU", "MAIN MENU"]) assert.ok(buttonByLabel(el, label), `story results offer ${label}`);
+  buttonByLabel(el, "MAIN MENU").click();
+  assert.deepEqual(game.calls, [["show", "main"]], "MAIN MENU returns to the main menu");
+  buttonByLabel(el, "STORY MENU").click();
+  assert.deepEqual(game.calls.at(-1), ["show", "story"], "STORY MENU still returns to the world map");
+  buttonByLabel(el, "RETRY").click();
+  assert.deepEqual(game.calls.at(-1), ["startLevel", "1-1"], "RETRY still restarts the level");
+});
+
+test("story results: MAIN MENU exit is present even on the final level (no NEXT LEVEL)", () => {
+  const game = resultsGame(null);
+  const { el } = resultsScreen(game, { ...RESULTS_R, levelId: "5-3" });
+  assert.equal(buttonByLabel(el, "NEXT LEVEL"), undefined, "the final level has no next");
+  assert.ok(buttonByLabel(el, "MAIN MENU"), "MAIN MENU is still offered");
+  assert.ok(buttonByLabel(el, "RETRY") && buttonByLabel(el, "STORY MENU"), "the other exits are unchanged");
 });

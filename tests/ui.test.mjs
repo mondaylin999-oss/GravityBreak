@@ -93,6 +93,61 @@ test("the shell tells the renderer when touch controls are visible", () => {
   assert.match(renderer, /this\.touchHud \? 148 - h : VIEW_H - h - 24/, "terminal box relocates in touch mode");
 });
 
+/* ------------------------------------------------------------------ *
+ * R4-5 HUD collisions the test above does not cover: (a) the Endless
+ * right-hand score stack vs. the touch pause button, (b) the toast
+ * stack vs. the boss mode line, (c) the footer name colour lift.
+ * ------------------------------------------------------------------ */
+test("endless score stack clears the touch pause button (R4-5)", () => {
+  const css = readFileSync(new URL("../style.css", import.meta.url), "utf8");
+  const renderer = readFileSync(new URL("../js/render/renderer.js", import.meta.url), "utf8");
+  // Pause button rect, parsed from the same CSS as the test above.
+  const base = cssRule(css, /#touch button \{([^}]*)\}/);
+  const pr = { ...base, ...cssRule(css, /\.t-pause \{([^}]*)\}/) };
+  const pause = { x: STAGE.w - pr.right - pr.width, y: pr.top, w: pr.width, h: pr.height };
+  // The stack's right anchor switches on touchHud; desktop is unchanged.
+  const anchor = renderer.match(/const stackX = this\.touchHud \? VIEW_W - (\d+) : VIEW_W - (\d+);/);
+  assert.ok(anchor, "endless stack anchor switches on touchHud");
+  const touchRight = STAGE.w - Number(anchor[1]);
+  const deskRight = STAGE.w - Number(anchor[2]);
+  assert.equal(deskRight, STAGE.w - 8, "desktop anchor unchanged");
+  assert.match(renderer, /drawText\(g, `\$\{Math\.round\(E\.score\)\}`, stackX, 8,/, "score is drawn from the stack anchor");
+  assert.match(renderer, /drawText\(g, `\$\{E\.best\}M`, stackX, 18,/, "best is drawn from the stack anchor");
+  // Multiplier glyphs, worst case: "X5" at scale 2 -> width 2*6*2-2, height 7*2.
+  const mult = renderer.match(/drawText\(g, `X\$\{E\.multiplier\}`, stackX, (\d+), \{ align: "right", color: mc, scale: E\.multiplier >= 3 \? 2 : 1 \}\)/);
+  assert.ok(mult, "multiplier is drawn from the stack anchor");
+  const mw = 2 * 6 * 2 - 2, mh = 7 * 2;
+  const zoneTouch = { x: touchRight - mw, y: Number(mult[1]), w: mw, h: mh };
+  const zoneDesk = { x: deskRight - mw, y: Number(mult[1]), w: mw, h: mh };
+  assert.ok(overlaps(zoneDesk, pause), "geometry check is live: at the desktop anchor the scale-2 multiplier would sit behind the pause button");
+  assert.ok(!overlaps(zoneTouch, pause), `touch anchor moves the multiplier (${zoneTouch.x},${zoneTouch.y},${zoneTouch.w}x${zoneTouch.h}) clear of the pause button (${pause.x},${pause.y},${pause.w}x${pause.h})`);
+  assert.ok(zoneTouch.x >= 0, "relocated multiplier stays on stage");
+  // The score/best rows never reach the pause button's top edge at any anchor.
+  for (const y of [8, 18]) assert.ok(y + 7 <= pause.y, `stack row at y${y} ends above the pause button`);
+});
+
+test("toasts start below the boss mode line (R4-5)", () => {
+  const renderer = readFileSync(new URL("../js/render/renderer.js", import.meta.url), "utf8");
+  const mode = renderer.match(/const modeY = scene\.boss \? (\d+) : (\d+);/);
+  assert.ok(mode, "mode line Y is boss-dependent");
+  const off = renderer.match(/const toastY = bossModeLine \? (\d+) : (\d+);/);
+  assert.ok(off, "toast stack Y offsets when a boss mode line is present");
+  const bossLineY = Number(mode[1]), plainLineY = Number(mode[2]);
+  const bossToastY = Number(off[1]), plainToastY = Number(off[2]);
+  // 5x7 glyphs: a line drawn at y occupies y..y+7; both pairings must clear.
+  assert.ok(bossLineY + 7 < bossToastY, `boss mode line (glyphs to y${bossLineY + 7}) clears the toast stack (y${bossToastY})`);
+  assert.ok(plainLineY + 7 < plainToastY, `plain mode line (glyphs to y${plainLineY + 7}) clears the toast stack (y${plainToastY})`);
+  assert.equal(plainToastY, 46, "non-boss toast stack position unchanged");
+  // The offset is gated on exactly the draws that produce a mode line.
+  assert.match(renderer, /const bossModeLine = !scene\.endless && scene\.boss && \(scene\.trial \|\| scene\.rush \|\| scene\.practice \|\| scene\.echo\);/, "offset condition matches the mode-line draws");
+  assert.match(renderer, /toastY \+ i \* 14/, "toast rows stack from the computed offset");
+});
+
+test("story footer level name uses the lifted muted tone (R4-5)", () => {
+  const renderer = readFileSync(new URL("../js/render/renderer.js", import.meta.url), "utf8");
+  assert.match(renderer, /drawText\(g, `\$\{scene\.def\.id\} \$\{scene\.def\.name\}`, 8, footY, \{ color: "#9aa0b5" \}\)/, "footer name lifted from #6b6f82 to the muted #9aa0b5 the timer uses");
+});
+
 test("1-1 teaches the sprint jump on a terminal right before the first wide gap", () => {
   const lvl = parseLevel(LEVEL_1_1);
   const teach = lvl.terminals.find((t) => /roof breaks right here/i.test(t.text));
@@ -231,4 +286,142 @@ test("chip reader header shows the computed fragment total, never a hardcoded on
   assert.ok(!/\/\d+ FRAGMENTS DECRYPTED/.test(screens), "no hardcoded fragment total in the archive header");
   assert.match(screens, /Object\.keys\(CHIP_LORE\)\.length/, "the header total is computed from the CHIP_LORE registry");
   assert.match(screens, /\$\{found\.length\}\/\$\{totalFragments\} FRAGMENTS DECRYPTED/, "the header renders found/computed-total");
+});
+
+/* ------------------------------------------------------------------ *
+ * Pass 22 (R4-1): every screen is reachable — the screen is its own
+ * scroll container. Before this, .screen had NO overflow handling at
+ * all (the stylesheet's only overflow rules were body:hidden and the
+ * .scroll panels): content taller than the 270px stage spilled past
+ * it with no scroll path, which is why the Settings BACK button sat
+ * below the fold in the round-3 live re-test. These guards pin the
+ * mechanism; the settings-row pin keeps the reason measured.
+ * ------------------------------------------------------------------ */
+
+test("screens scroll: .screen is a scroll container that starts at the top", () => {
+  const css = readFileSync(new URL("../style.css", import.meta.url), "utf8");
+  const rule = css.match(/\.screen \{([^}]*)\}/);
+  assert.ok(rule, ".screen rule exists");
+  assert.match(rule[1], /overflow-y:\s*auto/, "an overflowing screen scrolls instead of spilling unreachable");
+  assert.match(rule[1], /justify-content:\s*flex-start/, "content anchors at the top so the scroll origin is the first row");
+  assert.match(rule[1], /touch-action:\s*pan-y/, "touch drags pan the screen despite the shell's global touch-action: none");
+  assert.match(rule[1], /overscroll-behavior:\s*contain/, "screen scrolling never chains to the page behind it");
+});
+
+test("screens that fit stay centred: auto margins split the free space", () => {
+  const css = readFileSync(new URL("../style.css", import.meta.url), "utf8");
+  assert.match(css, /\.screen > :first-child \{\s*margin-top:\s*auto/, "first child takes the top share of free space");
+  assert.match(css, /\.screen > :last-child \{\s*margin-bottom:\s*auto/, "last child takes the bottom share; both collapse to 0 when the screen overflows and scrolls");
+});
+
+test("the world map opts out of screen scrolling and centering", () => {
+  const css = readFileSync(new URL("../style.css", import.meta.url), "utf8");
+  const map = css.match(/\.mapscreen \{([^}]*)\}/);
+  assert.ok(map, ".mapscreen rule exists");
+  assert.match(map[1], /overflow:\s*hidden/, "the map is a fixed full-stage overlay and never scrolls");
+  assert.match(css, /\.screen\.mapscreen > :first-child \{\s*margin-top:\s*0/, "the map bar stays pinned to the top edge");
+  assert.match(css, /\.screen\.mapscreen > :last-child \{\s*margin-bottom:\s*0/, "no auto-margin centering inside the map overlay");
+});
+
+test("the reset-progress confirm stays centred on the visible stage", () => {
+  const css = readFileSync(new URL("../style.css", import.meta.url), "utf8");
+  const rule = css.match(/\.confirm \{([^}]*)\}/);
+  assert.ok(rule, ".confirm rule exists");
+  assert.match(rule[1], /position:\s*fixed/, "fixed positions against the transformed stage, so the modal is centred on view even when the settings column is scrolled");
+});
+
+test("inner .scroll panels pan on touch too", () => {
+  const css = readFileSync(new URL("../style.css", import.meta.url), "utf8");
+  const rule = css.match(/\.scroll \{([^}]*)\}/);
+  assert.ok(rule, ".scroll rule exists");
+  assert.match(rule[1], /touch-action:\s*pan-y/, "panel scrolling works by touch drag inside the touch-action: none shell");
+});
+
+test("the settings screen's measured size is why the scroll mechanism must exist", () => {
+  const screens = readFileSync(new URL("../js/ui/screens.js", import.meta.url), "utf8");
+  const start = screens.indexOf("export function settingsScreen");
+  const end = screens.indexOf("export function controlsScreen");
+  assert.ok(start >= 0 && end > start, "settingsScreen source located");
+  const slice = screens.slice(start, end);
+  const rows = (slice.match(/\.\.\.(slider|seg|segComfort|segAssist)\(/g) || []).length;
+  assert.equal(rows, 14, "settings builds 14 control rows (3 sliders, 4 + 3 + 4 segmented controls)");
+  const labels = (slice.match(/h\("label", \{\}, "(COMFORT|Display|ASSIST \(STORY\))"\)/g) || []).length;
+  assert.equal(labels, 3, "plus 3 section-label rows = a 17-row grid, taller than the 270px stage on its own");
+  const css = readFileSync(new URL("../style.css", import.meta.url), "utf8");
+  assert.match(css.match(/\.screen \{([^}]*)\}/)[1], /overflow-y:\s*auto/, "and the .screen scroll container is what keeps all 17 rows + BACK reachable");
+});
+
+/* ------------------------------------------------------------------ *
+ * Round 4, Slice R4-4: touch targets & type on coarse pointers.
+ * Menu buttons were ≈22px tall and seg/binds buttons ≈16px — half
+ * the 44px standard Fix Pass 1 applied to the in-game touch
+ * buttons. The fix is one @media (pointer: coarse) block: it must
+ * exist, carry the 32px stage-px floor (≥40px on screen at phone
+ * scales), and leave the base rules — what fine pointers render —
+ * untouched. The map node hit areas are pinned OUT: they are sized
+ * to the drawn nodes, whose neighbours sit 28–38px away.
+ * ------------------------------------------------------------------ */
+
+// The R4-4 block is the last thing in the stylesheet; slice from its
+// media query to EOF so the rule matches below cannot pick up the
+// base rules (or the portrait hint's earlier coarse query).
+function coarseBlock(css) {
+  const at = css.indexOf("@media (pointer: coarse) {");
+  assert.ok(at >= 0, "the coarse-pointer media block exists");
+  return css.slice(at);
+}
+
+function minHeightPx(ruleBody) {
+  const m = ruleBody.match(/min-height:\s*(\d+)px/);
+  assert.ok(m, "rule carries a px min-height");
+  return Number(m[1]);
+}
+
+test("coarse pointers: menu buttons reach the 32px floor, fine pointers unchanged", () => {
+  const css = readFileSync(new URL("../style.css", import.meta.url), "utf8");
+  const block = coarseBlock(css);
+  const generic = block.match(/button:not\(\.node-hit\) \{([^}]*)\}/);
+  assert.ok(generic, "the generic button rule excludes the map node hit areas");
+  assert.ok(minHeightPx(generic[1]) >= 32, "menu buttons are at least 32px tall in stage px on touch devices");
+  const base = css.match(/^button \{([^}]*)\}/m);
+  assert.ok(base, "base button rule exists");
+  assert.doesNotMatch(base[1], /min-height/, "the base rule carries no min-height — desktop rendering is unchanged");
+  assert.match(base[1], /padding:\s*4px 10px/, "the base padding is the pre-R4-4 value");
+});
+
+test("coarse pointers: seg, binds and world buttons grow to the same floor", () => {
+  const css = readFileSync(new URL("../style.css", import.meta.url), "utf8");
+  const block = coarseBlock(css);
+  for (const sel of [".seg button", ".binds button", ".world button"]) {
+    const rule = block.match(new RegExp(sel.replace(".", "\\.") + " \\{([^}]*)\\}"));
+    assert.ok(rule, `${sel} grows inside the coarse block`);
+    assert.ok(minHeightPx(rule[1]) >= 32, `${sel} reaches the 32px floor (was ≈16–18px)`);
+  }
+  const name = block.match(/input\.name \{([^}]*)\}/);
+  assert.ok(name && minHeightPx(name[1]) >= 32, "the endless name field is a full-height tap target too");
+  const range = block.match(/input\[type="range"\] \{([^}]*)\}/);
+  assert.ok(range, "sliders grow inside the coarse block");
+  const h = range[1].match(/height:\s*(\d+)px/);
+  assert.ok(h && Number(h[1]) >= 24, "slider tracks are at least 24px tall to grab (was 10px)");
+});
+
+test("coarse pointers: .small lifts 8px to 9px on touch only", () => {
+  const css = readFileSync(new URL("../style.css", import.meta.url), "utf8");
+  const block = coarseBlock(css);
+  const small = block.match(/\.small \{([^}]*)\}/);
+  assert.ok(small, ".small is restated inside the coarse block");
+  assert.match(small[1], /font-size:\s*9px/, "small print reads one step larger under a thumb");
+  const base = css.match(/\.small \{([^}]*)\}/);
+  assert.match(base[1], /font-size:\s*8px/, "the base .small stays 8px — fine pointers keep the dense layout");
+});
+
+test("coarse pointers: the in-game touch buttons and map nodes keep their sizes", () => {
+  const css = readFileSync(new URL("../style.css", import.meta.url), "utf8");
+  const block = coarseBlock(css);
+  assert.doesNotMatch(block, /#touch/, "the 44px in-game touch controls are not restated or resized");
+  const hit = css.match(/\.node-hit \{([^}]*)\}/);
+  assert.ok(hit, ".node-hit rule exists");
+  assert.match(hit[1], /width:\s*20px/, "node hit areas stay matched to the drawn nodes");
+  assert.match(hit[1], /height:\s*22px/, "node hit areas stay matched to the drawn nodes");
+  assert.doesNotMatch(hit[1], /min-height/, "no min-height leaks into the node hit areas");
 });

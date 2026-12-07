@@ -136,3 +136,16 @@ test("Settings screen exposes the comfort controls and writes settings.comfort",
   assert.match(screens, /S\.comfort\[key\] = v;/, "comfort controls write the nested comfort block");
   assert.match(screens, /h\("label", \{\}, "COMFORT"\)/, "comfort section is labelled");
 });
+
+test("the reduced-motion override reaches the DOM: the shell mirrors the decision to a root class (R4-3)", () => {
+  const main = readFileSync(new URL("../js/main.js", import.meta.url), "utf8");
+  assert.match(
+    main,
+    /applyReducedMotionClass\(\) \{\s*document\.documentElement\.classList\.toggle\("reduced-motion", this\.effectiveReducedMotion\(\)\);/,
+    "the class is toggled from the same decision function the canvas uses — no second decision to drift"
+  );
+  assert.match(main, /this\.applyEffects\(\);\s*this\.applyReducedMotionClass\(\);\s*this\.applyCosmetics\(\)/, "applySettings refreshes the mirror on every settings change (and at boot)");
+  const css = readFileSync(new URL("../style.css", import.meta.url), "utf8");
+  assert.match(css, /\.reduced-motion \.title \.flip \{\s*animation: none;/, "the class stills the title glitch settle, exactly as the OS media query does");
+  assert.match(css, /\.reduced-motion \.blink \{\s*animation: none;/, "the class stills the blinking PRESS ANY KEY, exactly as the OS media query does");
+});

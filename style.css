@@ -71,13 +71,33 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 6px;
   padding: 14px 18px;
   pointer-events: auto;
   font-size: 10px;
   text-align: center;
+  /* Pass 22 (R4-1): the screen is its own scroll container. Content
+     taller than the 270px stage (Settings ≈ 2×) used to spill past
+     the stage with no scroll path at all; now it scrolls — wheel,
+     touch drag (pan-y lets gestures that start inside the scroller
+     pan it despite the shell's global touch-action: none), and
+     keyboard focus (which scrolls the nearest scrollable ancestor)
+     all reach every row. */
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
 }
+
+/* Centering without the flex-overflow trap: with justify-content:
+   flex-start, the two auto margins split the free space when the
+   content fits (the screen looks exactly as the old centred layout)
+   and collapse to 0 when it overflows, so the column scrolls from
+   the top and nothing is stranded above the scroll origin. */
+.screen > :first-child { margin-top: auto; }
+.screen > :last-child { margin-bottom: auto; }
 
 .screen.dim {
   background: rgba(7, 4, 15, 0.72);
@@ -223,6 +243,7 @@ button.danger:focus-visible {
   max-height: 190px;
   scrollbar-width: thin;
   scrollbar-color: var(--line) transparent;
+  touch-action: pan-y;
 }
 
 .blink {
@@ -485,7 +506,11 @@ input.name {
 }
 
 .confirm {
-  position: absolute;
+  /* fixed, not absolute (Pass 22, R4-1): the stage's transform makes
+     the stage the containing block, so the modal stays centred on
+     the visible stage even when the screen beneath it is scrolled;
+     absolute centred it on the (possibly off-view) content. */
+  position: fixed;
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
@@ -684,7 +709,14 @@ input.name {
 .mapscreen {
   justify-content: flex-start;
   padding: 0;
+  overflow: hidden;
 }
+
+/* The map screen is a fixed full-stage overlay for the canvas map,
+   not a document column: it opts out of the R4-1 auto-margin
+   centering and never scrolls. */
+.screen.mapscreen > :first-child { margin-top: 0; }
+.screen.mapscreen > :last-child { margin-bottom: 0; }
 
 .mapbar {
   width: 100%;
@@ -787,5 +819,69 @@ input.name {
 
   .blink {
     animation: none;
+  }
+}
+
+/* The Settings override reaches the DOM too (Round 4, Slice R4-3):
+   the shell mirrors Game.effectiveReducedMotion() to a
+   `reduced-motion` class on the root element, so forcing Reduced
+   motion ON in Settings stills the same animations even when the OS
+   does not ask for it. Forcing it OFF restores the canvas effects;
+   the CSS side keeps honouring the OS query above — the platform
+   contract wins for page chrome. */
+.reduced-motion .title .flip {
+  animation: none;
+}
+
+.reduced-motion .blink {
+  animation: none;
+}
+
+/* ------------------------------------------------- touch targets */
+/* Coarse pointers get the game's own 44px-class standard (Round 4,
+   Slice R4-4). The in-game touch buttons were raised to 44px in Fix
+   Pass 1, but the DOM menus — the screens a phone player taps most —
+   kept ≈22px buttons and ≈16px seg/binds buttons (audit gap 6).
+   This block exists only under (pointer: coarse), so mouse/trackpad
+   rendering is byte-identical; on a phone the stage is scaled ≥1.25,
+   so the 32px stage-px floor below lands at ≥40px on screen, and
+   taller on larger phones/tablets. It runs after R4-1 by design:
+   taller targets make long screens longer (Settings most of all),
+   which is only safe now that every screen scrolls.
+   The world-map node hit areas are deliberately excluded: they are
+   sized and centred on the drawn nodes in js/render/worldmap.js
+   (neighbours sit 28–38px away), so growing them would misalign
+   the tap point and crowd the next node. */
+@media (pointer: coarse) {
+  button:not(.node-hit) {
+    min-height: 32px;
+    padding: 9px 12px;
+  }
+
+  .seg button {
+    min-height: 32px;
+    padding: 7px 9px;
+  }
+
+  .binds button {
+    min-height: 32px;
+    padding: 7px 6px;
+  }
+
+  .world button {
+    min-height: 32px;
+    padding: 6px 4px;
+  }
+
+  input.name {
+    min-height: 32px;
+  }
+
+  input[type="range"] {
+    height: 24px;
+  }
+
+  .small {
+    font-size: 9px;
   }
 }

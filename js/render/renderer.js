@@ -1125,10 +1125,15 @@ export class Renderer {
       const E = scene.endless;
       // Daily-seed tag (Pass 6, §7.4): a daily run says so on the HUD.
       if (scene.dailySeed) drawText(g, `DAILY ${scene.dailySeed}`, VIEW_W / 2, 8, { align: "center", color: "#ffcc33" });
-      drawText(g, `${Math.round(E.score)}`, VIEW_W - 8, 8, { align: "right", color: "#ffffff" });
-      drawText(g, `${E.best}M`, VIEW_W - 8, 18, { align: "right", color: "#55ffff" });
+      // With the touch controls visible, the stack's right anchor moves
+      // left of the pause button (x430-474, top edge y34): at scale 2 the
+      // multiplier's glyphs reach y42 and used to sit behind it (R4-5).
+      // Desktop (no touch HUD) keeps the original VIEW_W - 8 anchor.
+      const stackX = this.touchHud ? VIEW_W - 56 : VIEW_W - 8;
+      drawText(g, `${Math.round(E.score)}`, stackX, 8, { align: "right", color: "#ffffff" });
+      drawText(g, `${E.best}M`, stackX, 18, { align: "right", color: "#55ffff" });
       const mc = ["#f4f1ff", "#f4f1ff", "#55ffff", "#ff4fd8", "#ffcc33", "#ff3355"][E.multiplier];
-      drawText(g, `X${E.multiplier}`, VIEW_W - 8, 28, { align: "right", color: mc, scale: E.multiplier >= 3 ? 2 : 1 });
+      drawText(g, `X${E.multiplier}`, stackX, 28, { align: "right", color: mc, scale: E.multiplier >= 3 ? 2 : 1 });
     } else {
       g.drawImage(S.crystal, VIEW_W - 70, 7);
       drawText(g, `${scene.stats.crystals}/${scene.stats.crystalsTotal}`, VIEW_W - 60, 8, { color: HT.text });
@@ -1143,7 +1148,9 @@ export class Renderer {
       // button's top edge at y34, clear of every touch button).
       const footY = this.touchHud ? 27 : VIEW_H - 14;
       drawText(g, formatTime(scene.stats.time), VIEW_W - 8, footY, { align: "right", color: "#9aa0b5" });
-      drawText(g, `${scene.def.id} ${scene.def.name}`, 8, footY, { color: "#6b6f82" });
+      // R4-5: the name is lifted one palette step to the timer's muted
+      // tone — at #6b6f82 it read as a watermark, not as text.
+      drawText(g, `${scene.def.id} ${scene.def.name}`, 8, footY, { color: "#9aa0b5" });
       // Mode race lines (Pass 6, §7): one centred line under the top HUD —
       // the trial's live delta against its target (green ahead, red
       // behind), or the rush's fight counter and running total. On boss
@@ -1208,13 +1215,18 @@ export class Renderer {
       lines.forEach((l, i) => drawText(g, l, 28, y + 6 + i * 10, { color: i === 0 && l.includes(":") ? "#ffffff" : "#bfefff" }));
     }
 
-    // toasts
+    // toasts — on boss levels a mode race line (trial/rush/practice/echo)
+    // sits at y44 with glyphs to y51, so the stack starts below it (y52)
+    // instead of its usual y46, keeping the same 1px clearance the
+    // non-boss pairing (line to y45, stack at y46) has (R4-5).
+    const bossModeLine = !scene.endless && scene.boss && (scene.trial || scene.rush || scene.practice || scene.echo);
+    const toastY = bossModeLine ? 52 : 46;
     this.toasts.forEach((t, i) => {
       const a = Math.min(1, t.time * 3, (t.max - t.time) * 6);
       g.globalAlpha = a;
       const w = textWidth(t.text) + 16;
-      prect(g, (VIEW_W - w) / 2, 46 + i * 14, w, 12, "rgba(7,4,15,0.85)");
-      drawText(g, t.text, VIEW_W / 2, 48 + i * 14, { align: "center", color: "#ffcc33" });
+      prect(g, (VIEW_W - w) / 2, toastY + i * 14, w, 12, "rgba(7,4,15,0.85)");
+      drawText(g, t.text, VIEW_W / 2, toastY + 2 + i * 14, { align: "center", color: "#ffcc33" });
       g.globalAlpha = 1;
     });
 

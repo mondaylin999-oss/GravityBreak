@@ -1,7 +1,7 @@
 import { h } from "./dom.js";
 import { WORLDS, LEVELS, levelsOfWorld, getLevel } from "../levels/levelManager.js";
 import { TRIAL_LEVELS as TRIAL_DEFS } from "../levels/trials.js";
-import { ACTIONS, ACTION_LABELS, keyLabel, DEFAULT_BINDINGS } from "../input/input.js";
+import { ACTIONS, ACTION_LABELS, keyLabel, DEFAULT_BINDINGS, swapKeyNames } from "../input/input.js";
 import { formatTime } from "../render/renderer.js";
 import { MAP_NODES } from "../render/worldmap.js";
 import { CACHE_ITEMS, CACHE_SLOTS, CHIP_LORE, MASTERY_GOALS, PAR_TIMES, masteryFor, masteryTotal, loreFor } from "../meta.js";
@@ -11,6 +11,34 @@ import { medalThresholds, RUSH_LEVELS, PRACTICE_LEVELS, practiceUnlocked, TRIAL_
  * Menu screens. Each builder returns { el, back? } where `back` is what ESC does on that screen.
  * Every button here performs a real action — nothing is decorative.
  */
+
+/*
+ * Focus retention across rebuilds (Round 4, Slice R4-3): several
+ * screens rebuild part of their DOM in place — the settings seg
+ * controls, the Cache list, the Controls bind grid. The rebuild
+ * replaces the very element the player just activated, so keyboard
+ * focus falls to <body> and the next arrow key restarts navigation
+ * from the top of the screen — after every single toggle, on the
+ * longest screens in the game. `captureFocus(container)` remembers
+ * which button inside the container holds focus, by position among
+ * the container's buttons (every rebuild here is order-stable), and
+ * the returned function hands focus to the button at the same
+ * position afterwards — stepping to the nearest enabled one when
+ * that position's new button is disabled (a just-bought Cache item
+ * becomes a disabled EQUIPPED button). When focus was not inside
+ * the container (mouse/touch use), the returned function is a no-op:
+ * focus is never stolen.
+ */
+function captureFocus(container) {
+  const btns = [...container.querySelectorAll("button")];
+  const i = btns.indexOf(document.activeElement);
+  if (i < 0) return () => {};
+  return () => {
+    const now = [...container.querySelectorAll("button")];
+    const target = now[i] && !now[i].disabled ? now[i] : now.slice(i + 1).find((b) => !b.disabled) || now.slice(0, i).reverse().find((b) => !b.disabled);
+    target?.focus();
+  };
+}
 
 const titleBlock = () =>
   h("div", {}, h("div", { class: "title" }, "GRAVITY ", h("span", { class: "flip" }, "BREAK")), h("div", { class: "subtitle" }, "A CYBERPUNK GRAVITY PLATFORMER"));
@@ -40,6 +68,7 @@ export function mainMenu(game) {
         h("button", { onclick: () => game.show("chips") }, "DATA CHIPS"),
         h("button", { onclick: () => game.show("settings") }, "SETTINGS"),
         h("button", { onclick: () => game.show("controls") }, "CONTROLS"),
+        h("button", { onclick: () => game.show("howto") }, "HOW TO PLAY"),
         h("button", { onclick: () => game.show("credits") }, "CREDITS")
       ),
       game.save.persistent ? null : h("div", { class: "small", style: { color: "#ffcc33" } }, "Storage is unavailable — progress will last only for this session."),
@@ -69,6 +98,7 @@ export function cacheScreen(game) {
   const list = h("div", { class: "cache" });
   const balance = h("div", { class: "small", style: { color: "#ffcc33" } });
   const render = () => {
+    const refocus = captureFocus(list);
     balance.textContent = `◆ ${game.save.crystalBalance()} CRYSTALS BANKED — earned for life, spent only here`;
     list.innerHTML = "";
     for (const slot of CACHE_SLOTS) {
@@ -90,6 +120,7 @@ export function cacheScreen(game) {
         );
       }
     }
+    refocus();
   };
   render();
   return {
@@ -227,9 +258,18 @@ export function endlessMenu(game) {
 
 /*
  * Modes hub (Evolution Pass 6, §7): Time Trial, Boss Rush, Boss Training
- * (Round 3, Slice R3-3) and the Daily Endless live here. The modes reuse
- * the story scenes untouched — they are new ways to replay what exists,
- * not new balance.
+ * (Round 3, Slice R3-3), Echo Trials, Endless and Overdrive live here.
+ * The modes reuse the story scenes untouched — they are new ways to
+ * replay what exists, not new balance.
+ *
+ * Round 4, Slice R4-2: gated modes are always listed. ECHO TRIALS and
+ * OVERDRIVE render as disabled LOCKED entries (with their unlock
+ * conditions in the status lines below) until the story is complete —
+ * the practiceScreen locked-row pattern promoted to the hub — so a
+ * mid-story player can see what exists and what it takes to unlock.
+ * The hub's Endless entry is labelled ENDLESS: it opens the same
+ * ENDLESS SURVIVAL screen as the main menu (whose primary run is the
+ * casual one); the old DAILY ENDLESS label promised the daily run.
  */
 export function modesScreen(game) {
   const M = game.save.data.modes;
@@ -254,9 +294,9 @@ export function modesScreen(game) {
         h("button", { onclick: () => game.show("trial") }, "TIME TRIAL"),
         h("button", { onclick: () => game.startBossRush() }, "BOSS RUSH"),
         h("button", { onclick: () => game.show("practice") }, "BOSS TRAINING"),
-        echoUnlocked ? h("button", { onclick: () => game.show("echo") }, "ECHO TRIALS") : null,
-        h("button", { onclick: () => game.show("endless") }, "DAILY ENDLESS"),
-        storyDone ? h("button", { onclick: () => game.show("ngplus") }, "OVERDRIVE — NG+") : null
+        echoUnlocked ? h("button", { onclick: () => game.show("echo") }, "ECHO TRIALS") : h("button", { disabled: true }, "ECHO TRIALS — LOCKED"),
+        h("button", { onclick: () => game.show("endless") }, "ENDLESS"),
+        storyDone ? h("button", { onclick: () => game.show("ngplus") }, "OVERDRIVE — NG+") : h("button", { disabled: true }, "OVERDRIVE — NG+ — LOCKED")
       ),
       h("div", { class: "small" }, `Trial medals: ${medals} earned (${golds} gold) · Boss Rush: ${M.rush.clears ? `cleared ${M.rush.clears}× · best ${formatTime(M.rush.bestTime)}` : "never cleared"}`),
       h("div", { class: "small" }, `Boss Training: ${pracUnlocked}/3 bosses unlocked${pracBests.length ? ` · fastest clear ${formatTime(Math.min(...pracBests))}` : ""}`),
@@ -647,18 +687,28 @@ export function settingsScreen(game, from = "main") {
     });
     return [h("label", {}, label), input, val];
   };
-  const seg = (key, label, options) => {
+  // One segmented control (Round 4, Slice R4-3): the buttons carry
+  // aria-pressed for their selected state (the `.on` class alone was
+  // invisible to assistive tech), and a rebuild hands focus back to
+  // the button for the value just picked — a keyboard player toggling
+  // a setting stays where they are instead of restarting navigation
+  // from the top of the longest screen in the game. read/write are
+  // the only difference between the plain, Assist and Comfort
+  // variants below; the value sets and defaults are untouched.
+  const segControl = (read, write, options) => {
     const wrap = h("div", { class: "seg" });
     const render = () => {
+      const refocus = captureFocus(wrap);
       wrap.innerHTML = "";
       for (const [v, text] of options)
         wrap.appendChild(
           h(
             "button",
             {
-              class: S[key] === v ? "on" : "",
+              class: read() === v ? "on" : "",
+              "aria-pressed": read() === v ? "true" : "false",
               onclick: () => {
-                S[key] = v;
+                write(v);
                 game.applySettings();
                 game.save.save();
                 game.audio.play("uiSelect");
@@ -668,69 +718,34 @@ export function settingsScreen(game, from = "main") {
             text
           )
         );
+      refocus();
     };
     render();
-    return [h("label", {}, label), wrap, h("span", {})];
+    return wrap;
   };
+  const seg = (key, label, options) => [h("label", {}, label), segControl(() => S[key], (v) => { S[key] = v; }, options), h("span", {})];
   // Assist controls (Round 3, Slice R3-1): same segmented pattern, but
   // writing the nested settings.assist block. Values come from the
   // closed sets in js/assist.js — the buttons below are their only
   // source, and migrate() re-sanitises on load regardless.
-  const segAssist = (key, label, options) => {
-    const wrap = h("div", { class: "seg" });
-    const render = () => {
-      wrap.innerHTML = "";
-      for (const [v, text] of options)
-        wrap.appendChild(
-          h(
-            "button",
-            {
-              class: S.assist[key] === v ? "on" : "",
-              onclick: () => {
-                S.assist[key] = v;
-                game.applySettings();
-                game.save.save();
-                game.audio.play("uiSelect");
-                render();
-              },
-            },
-            text
-          )
-        );
-    };
-    render();
-    return [h("label", {}, label), wrap, h("span", {})];
-  };
+  const segAssist = (key, label, options) => [h("label", {}, label), segControl(() => S.assist[key], (v) => { S.assist[key] = v; }, options), h("span", {})];
   // Comfort controls (Round 3, Slice R3-2): same segmented pattern, but
   // writing the nested settings.comfort block. Values come from the
   // closed sets in js/comfort.js — the buttons below are their only
   // source, and migrate() re-sanitises on load regardless.
-  const segComfort = (key, label, options) => {
-    const wrap = h("div", { class: "seg" });
-    const render = () => {
-      wrap.innerHTML = "";
-      for (const [v, text] of options)
-        wrap.appendChild(
-          h(
-            "button",
-            {
-              class: S.comfort[key] === v ? "on" : "",
-              onclick: () => {
-                S.comfort[key] = v;
-                game.applySettings();
-                game.save.save();
-                game.audio.play("uiSelect");
-                render();
-              },
-            },
-            text
-          )
-        );
-    };
-    render();
-    return [h("label", {}, label), wrap, h("span", {})];
+  const segComfort = (key, label, options) => [h("label", {}, label), segControl(() => S.comfort[key], (v) => { S.comfort[key] = v; }, options), h("span", {})];
+  // Reset-progress confirm (Round 4, Slice R4-3): the box takes focus
+  // when it opens — CANCEL, the safe choice — and hands it back to the
+  // RESET PROGRESS button when it closes, however it closes (CANCEL
+  // or ESC). Before this, focus stayed on the button behind the modal
+  // and keyboard focus was simply lost when the box appeared.
+  let resetBtn = null;
+  const closeConfirm = () => {
+    confirmBox.classList.add("hidden");
+    resetBtn?.focus();
   };
-  const confirmBox = h("div", { class: "confirm hidden" }, h("div", {}, "Erase ALL story progress, data chips and Endless records?"), h("div", { class: "small" }, "Settings are kept. This cannot be undone."), h("div", { class: "menu row", style: { marginTop: "6px" } }, h("button", { class: "danger", onclick: () => { game.save.reset(); game.audio.play("uiBack"); game.toast("PROGRESS RESET"); game.show("main"); } }, "YES, ERASE"), h("button", { onclick: () => confirmBox.classList.add("hidden") }, "CANCEL")));
+  const cancelBtn = h("button", { onclick: () => closeConfirm() }, "CANCEL");
+  const confirmBox = h("div", { class: "confirm hidden" }, h("div", {}, "Erase ALL story progress, data chips and Endless records?"), h("div", { class: "small" }, "Settings are kept. This cannot be undone."), h("div", { class: "menu row", style: { marginTop: "6px" } }, h("button", { class: "danger", onclick: () => { game.save.reset(); game.audio.play("uiBack"); game.toast("PROGRESS RESET"); game.show("main"); } }, "YES, ERASE"), cancelBtn));
   return {
     el: h(
       "div",
@@ -770,11 +785,11 @@ export function settingsScreen(game, from = "main") {
       h("div", { class: "small" }, "Graphics: HIGH adds scanlines, distortion and weather; LOW halves particles. If the frame rate drops, quality steps down automatically — picking a setting yourself turns that off."),
       h("div", { class: "small" }, "Comfort: flashing effects and screen shake follow Reduced motion until you choose each one yourself. Haptics pulse on damage, death, checkpoints and boss phases — touch devices only."),
       h("div", { class: "small" }, "Assist applies to Story mode only (Time Trial, Boss Rush, Boss Training, Echo Trials, Overdrive and Endless are never assisted). Assisted runs finish levels and unlock progress, but mastery goals and S-stamps are earned in unassisted runs."),
-      from === "pause" ? null : h("button", { class: "danger", onclick: () => confirmBox.classList.remove("hidden") }, "RESET PROGRESS"),
+      from === "pause" ? null : (resetBtn = h("button", { class: "danger", onclick: () => { confirmBox.classList.remove("hidden"); cancelBtn.focus(); } }, "RESET PROGRESS")),
       confirmBox,
       h("div", { class: "menu row" }, h("button", { onclick: back }, "BACK"))
     ),
-    back: () => (confirmBox.classList.contains("hidden") ? back() : confirmBox.classList.add("hidden")),
+    back: () => (confirmBox.classList.contains("hidden") ? back() : closeConfirm()),
   };
 }
 
@@ -783,6 +798,7 @@ export function controlsScreen(game, from = "main") {
   const grid = h("div", { class: "binds" });
   let waiting = null;
   const render = () => {
+    const refocus = captureFocus(grid);
     grid.innerHTML = "";
     grid.append(h("span", { class: "small" }, "ACTION"), h("span", { class: "small" }, "PRIMARY"), h("span", { class: "small" }, "ALTERNATE"));
     for (const a of ACTIONS) {
@@ -810,6 +826,7 @@ export function controlsScreen(game, from = "main") {
         );
       }
     }
+    refocus();
   };
   render();
   return {
@@ -819,8 +836,7 @@ export function controlsScreen(game, from = "main") {
       h("h2", {}, "CONTROLS"),
       h("div", { class: "panel scroll" }, grid),
       h("div", { class: "small" }, "Click a key slot, then press the new key. Gamepad: A jump · X attack · Y shot · B dash · LB gravity · RB grapple · triggers sprint."),
-      h("div", { class: "small" }, "Aim melee and shots with ↑, or ↓ in mid-air — a down-stab bounces off enemies. Land 3 melee hits in a row (without taking damage) for a finisher. Hold the shot button after firing to charge a piercing bolt."),
-      h("div", { class: "small" }, "Every crystal you collect is banked for life — spend them in the UPGRADE CACHE (main menu) on new looks for Kai. Data chips decrypt story fragments in DATA CHIPS. Each level also hides mastery goals: no damage, no deaths, under par time, everything collected."),
+      h("div", { class: "small" }, "The moves, the loop and the modes are explained in HOW TO PLAY (main menu)."),
       h(
         "div",
         { class: "menu row" },
@@ -845,6 +861,52 @@ export function controlsScreen(game, from = "main") {
       if (game.input.captureNext) return;
       back();
     },
+  };
+}
+
+/*
+ * HOW TO PLAY (Round 4, Slice R4-6): the help surface the audit found
+ * buried inside CONTROLS — the advanced combat kit, the crystal/chip
+ * economy and the mastery goals were three 8px paragraphs under the
+ * rebinding grid, with no pointer to them from anywhere. The screen
+ * carries those topics as headed sections; CONTROLS is back to
+ * rebinding plus the gamepad line. Every key name runs through
+ * swapKeyNames (§9.2), the same binding-aware path the terminals and
+ * dialogue use, so the text names the keys the player actually has.
+ * The wording follows the game's own teaching terminals (the 1-1
+ * melee brief, the 2-3 shot brief) and the mode screens' own lines —
+ * no mechanic is described here that the code does not ship.
+ */
+export function howToPlayScreen(game) {
+  const line = (text) => h("div", { class: "small" }, swapKeyNames(text, game.input.bindings));
+  return {
+    el: h(
+      "div",
+      { class: "screen solid" },
+      h("h2", {}, "HOW TO PLAY"),
+      h(
+        "div",
+        { class: "panel scroll" },
+        h("h3", {}, "MOVES & TECHNIQUES"),
+        line("Move with A/D, jump with SPACE and hold SHIFT to sprint. Kai earns the rest of the kit as the story unfolds — double jump, the gravity flip, dash, the energy shot and the grapple — and each one is taught where it is earned."),
+        line("Press G to reverse gravity: one flip per airtime, and touching a surface re-arms it. Press F to dash. Press E to fire the grapple and reel with UP/DOWN."),
+        line("Press J to strike — aim with UP/DOWN, or hold DOWN in mid-air to stab down and bounce off enemies. Three strikes in a row without taking a hit lands a heavy finisher."),
+        line("Press K to fire an energy shot — aim it with the direction you hold, even straight up, and keep K held to charge a piercing bolt. Shots drain energy, which recharges over time."),
+        h("h3", {}, "THE LOOP"),
+        line("Every crystal you collect is banked for life — spend them in the UPGRADE CACHE (main menu) on new looks for Kai: palettes, trail styles and HUD themes. Nothing in the Cache changes gameplay."),
+        line("Data chips hide in the levels — some guarded, some sealed in vaults. They decrypt fragments of the NOVA archive; read them in DATA CHIPS (main menu)."),
+        line("Every level tracks five mastery goals: UNTOUCHED (take no damage), FLAWLESS (no deaths), SPEEDSTER (clear under par time), CRYSTAL CLEAR (collect every crystal) and FULL RECOVERY (recover every data chip). Clear a level with an S rank to stamp it gold on the world map."),
+        h("h3", {}, "MODES IN BRIEF"),
+        line("TIME TRIAL — race the clock on any unlocked level. Medals: gold at par, silver and bronze behind it."),
+        line("BOSS RUSH — all three bosses back to back on a single life pool, with a small refill between fights. Fall, and the run ends."),
+        line("BOSS TRAINING — practise any boss you have already beaten in the story, as often as you like."),
+        line("ENDLESS SURVIVAL — run as far as you can through generated chunks and climb the board. The DAILY RUN gives everyone the same layout each day."),
+        line("OVERDRIVE (NG+) — the whole story again with every ability from the start and every hazard running 25% faster. Unlocks when the story is complete."),
+        line("ECHO TRIALS — three gauntlets waiting past the story: flip precision, hazard tempo and a combat arena, each with its own medals. Unlocks when the story is complete.")
+      ),
+      h("div", { class: "menu row" }, h("button", { onclick: () => game.show("main") }, "BACK"))
+    ),
+    back: () => game.show("main"),
   };
 }
 
@@ -942,7 +1004,10 @@ export function resultsScreen(game, r) {
           )
         )
       ),
-      h("div", { class: "menu row" }, next ? h("button", { onclick: () => game.startLevel(next) }, "NEXT LEVEL") : null, h("button", { onclick: () => game.startLevel(r.levelId) }, "RETRY"), h("button", { onclick: () => game.show("story") }, "STORY MENU"))
+      // Round 4, Slice R4-2: MAIN MENU alongside RETRY / NEXT / STORY
+      // MENU — story results were the only results screen without a
+      // direct main-menu exit; every mode results screen has one.
+      h("div", { class: "menu row" }, next ? h("button", { onclick: () => game.startLevel(next) }, "NEXT LEVEL") : null, h("button", { onclick: () => game.startLevel(r.levelId) }, "RETRY"), h("button", { onclick: () => game.show("story") }, "STORY MENU"), h("button", { onclick: () => game.show("main") }, "MAIN MENU"))
     ),
     back: () => game.show("story"),
   };

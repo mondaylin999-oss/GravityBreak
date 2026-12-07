@@ -143,6 +143,23 @@ class Game {
   }
 
   /**
+   * Mirror the reduced-motion decision to the DOM (Round 4, Slice
+   * R4-3): the CSS animations (.blink, the title glitch settle) are
+   * stilled only by the OS `prefers-reduced-motion` media query,
+   * which cannot see the Settings override — a player who forced
+   * Reduced motion ON with a motion-friendly OS still got a blinking
+   * PRESS ANY KEY. The shell toggles a `reduced-motion` class on the
+   * root element from this same decision function, and style.css
+   * stills the same animations under that class. Called from
+   * applySettings(), so it tracks the Settings control (and the boot
+   * state) live. The canvas side is untouched: it already reads
+   * effectiveReducedMotion() directly.
+   */
+  applyReducedMotionClass() {
+    document.documentElement.classList.toggle("reduced-motion", this.effectiveReducedMotion());
+  }
+
+  /**
    * Screen shake actually in force. With reduced motion in force, shake
    * defaults OFF; an explicit Settings choice (ON or OFF) is always
    * respected. The saved setting itself is never rewritten, so turning
@@ -225,6 +242,7 @@ class Game {
     // by effectiveReducedMotion), so re-push the effects decision after
     // the choices above have been updated.
     this.applyEffects();
+    this.applyReducedMotionClass();
     this.applyCosmetics();
     this.updateTouchVisibility();
   }
@@ -477,6 +495,7 @@ class Game {
       chips: Screens.chipReaderScreen,
       settings: Screens.settingsScreen,
       controls: Screens.controlsScreen,
+      howto: Screens.howToPlayScreen,
       credits: Screens.creditsScreen,
       pause: Screens.pauseScreen,
       results: Screens.resultsScreen,
@@ -573,13 +592,23 @@ class Game {
     this.mapUi?.update();
   }
 
-  /** Moves the selection to the previous/next unlocked level. */
+  /**
+   * Moves the selection to the previous/next level in map order.
+   * Selection may rest on a LOCKED level (Round 4, Slice R4-3):
+   * inspecting a locked level's name and unlock condition costs
+   * nothing — Kai walks only to unlocked ones (mapSelect guards the
+   * path), the story screen's PLAY stays disabled for a locked
+   * selection, and mapPlay() still refuses it. The arrows used to
+   * cycle unlocked levels only, so a keyboard player could never
+   * read what a locked node was; the mouse could, via the node
+   * targets (mapSelect has always accepted a locked id).
+   */
   mapStep(dir) {
     const m = this.mapState();
-    const ids = Object.keys(MAP_NODES).filter((id) => this.save.data.progress.unlocked.includes(id));
-    const i = Math.max(0, ids.indexOf(m.at));
+    const ids = Object.keys(MAP_NODES);
+    const i = ids.indexOf(m.selected);
     const next = ids[Math.min(ids.length - 1, Math.max(0, i + dir))];
-    if (next && next !== m.at) this.mapSelect(next);
+    if (next && next !== m.selected) this.mapSelect(next);
     else this.audio.play("deny");
   }
 
