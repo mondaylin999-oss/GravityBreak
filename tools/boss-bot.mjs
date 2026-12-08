@@ -1,7 +1,11 @@
-// Boss, pressure & combat verification bot: `node tools/boss-bot.mjs [boss|pressure|pressure-ng|combat|all] [seed|levelId ...]`
+// Boss, pressure & combat verification bot: `node tools/boss-bot.mjs [boss|pressure|pressure-ng|combat|combat-ng|all] [seed|levelId ...]`
 //   pressure-ng — (Pass 10, §7.3) the pressure battery at NG+ tempo: full ability kit,
 //              hazards scaled by NGPLUS_HAZARD_FACTOR. The per-hazard-kind evidence
 //              NG+ ships on; `pressure` stays the story battery and must not move.
+//   combat-ng — (Round 5, R5-5) the combat battery at NG+ tempo: full ability kit,
+//              hazards AND enemies scaled by the game's own ngPlusHazards /
+//              ngPlusEnemy — the killability evidence enemy scaling ships on;
+//              `combat` stays the story battery and must not move.
 //
 // Fix Pass 8. The completability bot (tools/playtest-bot.mjs) proves level geometry with the real
 // Player controller but ignores bosses, enemies and timed hazards. This tool fills the two gaps the
@@ -30,7 +34,7 @@
 //              check's no-hit bar. See combatCheck for the simplifications.
 import { GameScene, maxHpForLevel } from "../js/game/scene.js";
 import { Player } from "../js/entities/player.js";
-import { createEnemy } from "../js/game/enemies.js";
+import { createEnemy, ngPlusEnemy } from "../js/game/enemies.js";
 import { ProjectilePool } from "../js/game/pools.js";
 import { parseLevel } from "../js/levels/format.js";
 import { LEVELS, abilitiesForLevel, getLevel } from "../js/levels/levelManager.js";
@@ -1637,7 +1641,13 @@ function combatStep(p, enemies, pool, stub, rec, damageFromCombat) {
   }
 }
 
-export function combatCheck(def, { maxExpansions = 300000, seed = hashString(def.id), probe = -1 } = {}) {
+export function combatCheck(def, { maxExpansions = 300000, seed = hashString(def.id), probe = -1, ngplus = false } = {}) {
+  // NG+ mode (Pass 10 §7.3 hazards; Round 5 R5-5 enemies): the NG+ kit
+  // (all abilities from level 1), hazards built from the scaled block and
+  // every enemy passed through the game's own ngPlusEnemy — the bot
+  // measures the shipped NG+ scene, not a copy. Off (the default) the
+  // search is the story search, byte-identical.
+  const kit = ngplus ? ALL_ABILITIES : abilitiesForLevel(def.id);
   const level = parseLevel(def);
   const map = level.map;
   const zones = level.zones;
@@ -1682,11 +1692,14 @@ export function combatCheck(def, { maxExpansions = 300000, seed = hashString(def
   };
   // Probe mode (one enemy, see combatProbe): timed hazards are left out so the
   // result measures the fight itself; collapse tiles stay live (terrain truth).
-  const hz = probe >= 0 ? null : makeHazards(def, map, seed);
+  const hz = probe >= 0 ? null : makeHazards(def, map, seed, ngplus ? { ngplus: true } : {});
   const col = makeCollapse(map);
   const maxHp = maxHpForLevel(def.id);
   const enemyRng = createRng(seed);
-  const enemies = level.enemies.map((e) => createEnemy(e.type, e.x, e.y, enemyRng));
+  const enemies = level.enemies.map((e) => {
+    const en = createEnemy(e.type, e.x, e.y, enemyRng);
+    return ngplus ? ngPlusEnemy(en) : en;
+  });
   const pool = new ProjectilePool();
   const upgrades = level.upgrades.map((u) => ({ ...u }));
   const captureState = () => ({ hz: hz ? hz.save() : null, col: col.save(), en: enemies.map(snapEnemy), pr: snapPool(pool) });
@@ -1813,7 +1826,7 @@ export function combatCheck(def, { maxExpansions = 300000, seed = hashString(def
     startPos = { x: Math.max(bestSurf.x0, Math.min(tcx - 5, bestSurf.x1 - 10)), y: bestSurf.top - 22 };
     confine = { x: tcx, y: tcy, r: 330 };
   }
-  const start = new Player(startPos.x, startPos.y, abilitiesForLevel(def.id));
+  const start = new Player(startPos.x, startPos.y, kit);
   start.hp = start.maxHp = maxHp;
   const seen = new Set();
   const keyOf = (p, t, state) => {
@@ -1871,7 +1884,7 @@ export function combatCheck(def, { maxExpansions = 300000, seed = hashString(def
         // Probe won: replay the path for the reported fight stats.
         const path = [a];
         for (let n = node; n && n.action; n = n.parent) path.unshift(n.action);
-        const rp = new Player(startPos.x, startPos.y, abilitiesForLevel(def.id));
+        const rp = new Player(startPos.x, startPos.y, kit);
         rp.hp = rp.maxHp = maxHp;
         const tot = { kills: 0, dmgEnemies: 0, dmgHazards: 0, shots: 0, swings: 0 };
         let rt = 0;
@@ -1919,7 +1932,7 @@ export function combatCheck(def, { maxExpansions = 300000, seed = hashString(def
         // Replay the winning path through the same machinery for the report stats.
         const path = [a];
         for (let n = node; n && n.action; n = n.parent) path.unshift(n.action);
-        const rp = new Player(level.spawn.x, level.spawn.y, abilitiesForLevel(def.id));
+        const rp = new Player(level.spawn.x, level.spawn.y, kit);
         rp.hp = rp.maxHp = maxHp;
         const colTrack = col.tracker();
         const tot = { kills: 0, killsByType: {}, dmgEnemies: 0, dmgHazards: 0, shots: 0, swings: 0, engaged: new Set() };
@@ -2053,6 +2066,26 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         const t1 = Date.now();
         const pr = combatProbe(def, i);
         console.log(`  ${pr.ok ? "✓" : "✗"} probe ${e.type} #${i} (${def.id}) expansions=${pr.expansions} ${pr.ok ? `kill≈${pr.time}s damageTaken=${pr.damageTaken} (enemies ${pr.damageFromEnemies}, hazards ${pr.damageFromHazards}) hpLeft=${pr.hpLeft}/${pr.maxHp} shots=${pr.shotsFired} swings=${pr.meleeSwings}` : pr.error} (${((Date.now() - t1) / 1000).toFixed(1)}s wall)`);
+      });
+    }
+  }
+  if (mode === "combat-ng") {
+    // NG+ combat battery (R5-5): story levels only — NG+ is a story
+    // replay, so the trials are not part of it. Same routes + probes as
+    // `combat`, at NG+ tempo (full kit, scaled hazards, scaled enemies).
+    const ids = process.argv.slice(3).filter((a) => getLevel(a) && !getLevel(a).boss);
+    const defs = ids.length ? ids.map(getLevel) : LEVELS.filter((d) => !d.boss);
+    for (const def of defs) {
+      const t0 = Date.now();
+      const r = combatCheck(def, { ngplus: true });
+      const col = r.collapse ? ` collapse: triggered ${r.collapse.triggered}/${r.collapse.tiles}, fell ${r.collapse.fell}, min exit margin=${r.collapse.minMargin === null ? "—" : `${r.collapse.minMargin}s`}` : "";
+      const killsByType = r.killsByType ? ` [${Object.entries(r.killsByType).map(([k, v]) => `${k}×${v}`).join(", ") || "none"}]` : "";
+      console.log(`${r.ok ? "✓" : "✗"} ${def.id} combat NG+ ${def.name} expansions=${r.expansions} ${r.ok ? `run≈${r.time}s kills=${r.kills}/${r.enemiesTotal}${killsByType} engaged=${r.engaged} damageTaken=${r.damageTaken} (enemies ${r.damageFromEnemies}, hazards ${r.damageFromHazards}) hpLeft=${r.hpLeft}/${r.maxHp} shots=${r.shotsFired} swings=${r.meleeSwings}${col}` : r.error} (${((Date.now() - t0) / 1000).toFixed(1)}s wall)`);
+      const lv = parseLevel(def);
+      lv.enemies.forEach((e, i) => {
+        const t1 = Date.now();
+        const pr = combatProbe(def, i, { ngplus: true });
+        console.log(`  ${pr.ok ? "✓" : "✗"} probe NG+ ${e.type} #${i} (${def.id}) expansions=${pr.expansions} ${pr.ok ? `kill≈${pr.time}s damageTaken=${pr.damageTaken} (enemies ${pr.damageFromEnemies}, hazards ${pr.damageFromHazards}) hpLeft=${pr.hpLeft}/${pr.maxHp} shots=${pr.shotsFired} swings=${pr.meleeSwings}` : pr.error} (${((Date.now() - t1) / 1000).toFixed(1)}s wall)`);
       });
     }
   }

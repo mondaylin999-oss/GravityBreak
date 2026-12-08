@@ -1,5 +1,6 @@
 import { TILE, CINE } from "../config.js";
 import { clamp, sign } from "../engine/math.js";
+import { electricState } from "./hazards.js";
 
 /*
  * Bosses. Each boss exposes:
@@ -131,6 +132,12 @@ export class MechBoss extends Boss {
     this.waves = [];
     this.missiles = [];
     this.jump = null;
+    this.laserTimer = 0; // phase-3 side-laser cycle clock (R5-6)
+  }
+  onPhase() {
+    // The side-laser cycle restarts when phase 3 begins, so its first
+    // live window is a full off+warn away — never a beam out of nowhere.
+    if (this.phase === 3) this.laserTimer = 0;
   }
   get vulnerable() {
     return this.state === "vent";
@@ -151,6 +158,24 @@ export class MechBoss extends Boss {
     if (this.common(dt, scene)) return;
     const speedUp = this.phase === 3 ? 1.3 : this.phase === 2 ? 1.12 : 1;
     const floorY = this.arena.floorY;
+    // Evolution Pass 47 (R5-6) — phase-3 arena twist: side-lasers on the
+    // shipped electric-trap cycle (off 1.3s, flicker-warn 0.45s, live
+    // 0.9s; hazards.js ELECTRIC_CYCLE, shared with the 'x' tiles). Two
+    // vertical beams inset from the arena walls squeeze the safe floor
+    // in phase 3 only; the cycle runs in every attack state, and the
+    // warn flicker precedes every live window, like every trap in the
+    // game. The cycle is never tempo-scaled (telegraphs are fairness).
+    if (this.phase === 3) {
+      this.laserTimer += dt;
+      const st = electricState(this.laserTimer);
+      for (const lx of [20, this.arena.w - 30]) {
+        if (st === "warn") this.warnings.push({ kind: "vbeam", x: lx, y: 24, w: 10, h: floorY - 24, color: "#ff3355" });
+        else if (st === "on") {
+          this.hazards.push({ x: lx, y: 24, w: 10, h: floorY - 24, dmg: 1 });
+          this.warnings.push({ kind: "vbeam", x: lx, y: 24, w: 10, h: floorY - 24, color: "#ff5577", active: true });
+        }
+      }
+    }
     switch (this.state) {
       case "intro":
         if (this.stateTime > 1.2) this.setState("walk");
@@ -284,6 +309,16 @@ export class WardenBoss extends Boss {
     this.next = null;
     this.fieldHalf = 0;
   }
+  // Evolution Pass 47 (R5-6): a phase-3 gravity well at the arena
+  // centre (the shipped §3.4 well physics, projected as a boss zone)
+  // was tried at three tunings — 192×160 @ full 440 pull, 160×128 @
+  // 440, 192×160 @ 308 — and REVERTED in full on boss-bot evidence:
+  // the pinned seeds still won, but the well's effect on the bot's
+  // flip-transit lines was chaotic per seed, and on seed 606 it cost
+  // a clean 81.6s/0-death WIN outright (FAIL, boss left at 1/30).
+  // The Warden's phase 3 is a flip-mastery test; a centre pull bends
+  // exactly the transits it tests. Do not retry without new evidence
+  // (see EVOLUTION_PASS_47.md).
   get vulnerable() {
     return this.state === "exposed";
   }

@@ -3,35 +3,39 @@ import { makeCanvas, ctx2d, prect, hash2, pline } from "./canvas.js";
 import { drawText } from "./font.js";
 
 /*
- * Story world map: a hand-laid pixel-art overworld with the 15 levels as nodes on a winding path
- * through the five regions. The static terrain is painted once; nodes, path glow, Kai and labels are
+ * Story world map: a hand-laid pixel-art overworld with the 18 levels as nodes on a winding path
+ * through the six regions. The static terrain is painted once; nodes, path glow, Kai and labels are
  * drawn every frame. Node positions are in canvas pixels (480x270), shared with the DOM hit areas.
  */
 
 export const MAP_NODES = {
-  "1-1": { x: 34, y: 206 },
-  "1-2": { x: 64, y: 168 },
-  "1-3": { x: 96, y: 132 },
-  "2-1": { x: 130, y: 160 },
-  "2-2": { x: 158, y: 204 },
-  "2-3": { x: 190, y: 166 },
-  "3-1": { x: 218, y: 124 },
-  "3-2": { x: 246, y: 90 },
-  "3-3": { x: 278, y: 118 },
-  "4-1": { x: 306, y: 160 },
-  "4-2": { x: 334, y: 206 },
-  "4-3": { x: 366, y: 172 },
-  "5-1": { x: 394, y: 128 },
-  "5-2": { x: 422, y: 88 },
-  "5-3": { x: 452, y: 120 },
+  "1-1": { x: 14, y: 206 },
+  "1-2": { x: 40, y: 168 },
+  "1-3": { x: 66, y: 132 },
+  "2-1": { x: 94, y: 160 },
+  "2-2": { x: 120, y: 204 },
+  "2-3": { x: 146, y: 166 },
+  "3-1": { x: 174, y: 124 },
+  "3-2": { x: 200, y: 90 },
+  "3-3": { x: 226, y: 118 },
+  "4-1": { x: 254, y: 160 },
+  "4-2": { x: 280, y: 206 },
+  "4-3": { x: 306, y: 172 },
+  "5-1": { x: 334, y: 128 },
+  "5-2": { x: 360, y: 88 },
+  "5-3": { x: 386, y: 120 },
+  "6-1": { x: 414, y: 164 },
+  "6-2": { x: 440, y: 120 },
+  "6-3": { x: 466, y: 152 },
 };
 
 export const REGIONS = [
-  { world: 1, x0: 0, x1: 112, name: "NEON CITY", ground: "#1a1236", hi: "#2a1d55", accent: "#ff4fd8" },
-  { world: 2, x0: 112, x1: 204, name: "GRAVITY LAB", ground: "#0b2532", hi: "#11404e", accent: "#55ffff" },
-  { world: 3, x0: 204, x1: 292, name: "COLLAPSE", ground: "#2a0d14", hi: "#4a1a1e", accent: "#ffb347" },
-  { world: 4, x0: 292, x1: 380, name: "INFERNO", ground: "#2a0806", hi: "#4a120a", accent: "#ff6a00" },
-  { world: 5, x0: 380, x1: 480, name: "SINGULARITY", ground: "#120a2c", hi: "#22164a", accent: "#a07cff" },
+  { world: 1, x0: 0, x1: 80, name: "NEON CITY", ground: "#1a1236", hi: "#2a1d55", accent: "#ff4fd8" },
+  { world: 2, x0: 80, x1: 160, name: "GRAVITY LAB", ground: "#0b2532", hi: "#11404e", accent: "#55ffff" },
+  { world: 3, x0: 160, x1: 240, name: "COLLAPSE", ground: "#2a0d14", hi: "#4a1a1e", accent: "#ffb347" },
+  { world: 4, x0: 240, x1: 320, name: "INFERNO", ground: "#2a0806", hi: "#4a120a", accent: "#ff6a00" },
+  { world: 5, x0: 320, x1: 400, name: "SINGULARITY", ground: "#120a2c", hi: "#22164a", accent: "#a07cff" },
+  { world: 6, x0: 400, x1: 480, name: "THE SCAR", ground: "#2a1f14", hi: "#4a3418", accent: "#ffd76a" },
 ];
 
 const ORDER = Object.keys(MAP_NODES);
@@ -57,7 +61,7 @@ function paintTerrain() {
   const rng = (i, s) => hash2(i, s, 99);
   // 1: city blocks with lit windows
   for (let i = 0; i < 26; i++) {
-    const x = 6 + Math.floor(rng(i, 1) * 98);
+    const x = 4 + Math.floor(rng(i, 1) * 68);
     const y = 80 + Math.floor(rng(i, 2) * 150);
     const w = 6 + Math.floor(rng(i, 3) * 7);
     const h = 8 + Math.floor(rng(i, 4) * 14);
@@ -66,10 +70,10 @@ function paintTerrain() {
     for (let wy = y - h + 2; wy < y - 1; wy += 3) for (let wx = x + 1; wx < x + w - 1; wx += 2) if (rng(wx, wy) < 0.35) prect(g, wx, wy, 1, 1, ["#ff4fd8", "#55ffff", "#ffcc33"][(wx + wy) % 3]);
   }
   // 2: lab grid, tanks
-  for (let x = 116; x < 202; x += 8) for (let y = 74; y < 246; y += 2) prect(g, x, y, 1, 1, "#0f3442");
-  for (let y = 76; y < 246; y += 8) for (let x = 114; x < 202; x += 2) prect(g, x, y, 1, 1, "#0f3442");
+  for (let x = 84; x < 158; x += 8) for (let y = 74; y < 246; y += 2) prect(g, x, y, 1, 1, "#0f3442");
+  for (let y = 76; y < 246; y += 8) for (let x = 82; x < 158; x += 2) prect(g, x, y, 1, 1, "#0f3442");
   for (let i = 0; i < 6; i++) {
-    const x = 120 + i * 14;
+    const x = 86 + i * 12;
     const y = 96 + (i % 2) * 110;
     prect(g, x, y, 7, 14, "#0e3242");
     prect(g, x + 1, y + 3, 5, 10, "#1f8a8a");
@@ -77,32 +81,45 @@ function paintTerrain() {
   }
   // 3: broken towers and rubble
   for (let i = 0; i < 14; i++) {
-    const x = 208 + Math.floor(rng(i, 5) * 80);
+    const x = 164 + Math.floor(rng(i, 5) * 68);
     const y = 90 + Math.floor(rng(i, 6) * 150);
     const h = 8 + Math.floor(rng(i, 7) * 16);
     for (let k = 0; k < h; k++) prect(g, x + Math.round((k / h) * (i % 2 ? 3 : -3)), y - k, 5, 1, "#170609");
     prect(g, x - 2, y, 9, 2, "#3a1418");
   }
   // 4: lava river
-  for (let x = 296; x < 378; x++) {
+  for (let x = 244; x < 318; x++) {
     const y = 120 + Math.round(Math.sin(x * 0.12) * 14 + Math.sin(x * 0.05) * 20);
     prect(g, x, y, 1, 5, "#b02a00");
     prect(g, x, y + 1, 1, 2, "#ff6a00");
     if (x % 5 === 0) prect(g, x, y + 2, 1, 1, "#ffcc33");
   }
-  for (let i = 0; i < 18; i++) prect(g, 296 + Math.floor(rng(i, 8) * 80), 80 + Math.floor(rng(i, 9) * 160), 2, 2, "#5a1406");
+  for (let i = 0; i < 18; i++) prect(g, 244 + Math.floor(rng(i, 8) * 68), 80 + Math.floor(rng(i, 9) * 160), 2, 2, "#5a1406");
   // 5: accretion disc
   for (let a = 0; a < Math.PI * 2; a += 0.01)
-    for (const r of [18, 26, 34]) {
-      const x = 430 + Math.cos(a) * r * 1.3;
+    for (const r of [13, 19, 25]) {
+      const x = 360 + Math.cos(a) * r * 1.3;
       const y = 170 + Math.sin(a) * r * 0.5;
-      if (hash2(Math.floor(a * 90), r, 7) < 0.5) prect(g, x, y, 1, 1, r === 18 ? "#ff4fd8" : "#5a2a9a");
+      if (hash2(Math.floor(a * 90), r, 7) < 0.5) prect(g, x, y, 1, 1, r === 13 ? "#ff4fd8" : "#5a2a9a");
     }
   for (let r = 7; r > 0; r--) {
     g.fillStyle = r > 4 ? "#2a0f4a" : r > 2 ? "#a07cff" : "#ffffff";
     g.beginPath();
-    g.arc(430, 170, r, 0, Math.PI * 2);
+    g.arc(360, 170, r, 0, Math.PI * 2);
     g.fill();
+  }
+  // 6: the Scar — a jagged gold seam torn through the land, with
+  // shards of the old disc still hanging in the air beside it
+  for (let y = 76; y < 244; y++) {
+    const x = 440 + Math.round(Math.sin(y * 0.11) * 3 + (hash2(y, 3, 6) - 0.5) * 3);
+    prect(g, x, y, 1, 1, "#ffd76a");
+    if (y % 7 === 0) prect(g, x + (y % 14 === 0 ? 2 : -2), y, 1, 1, "#c78a3a");
+  }
+  for (let i = 0; i < 10; i++) {
+    const x = 406 + Math.floor(rng(i, 11) * 68);
+    const y = 84 + Math.floor(rng(i, 12) * 130);
+    const s = 2 + Math.floor(rng(i, 13) * 4);
+    for (let k = 0; k < s; k++) prect(g, x - (k >> 1), y + k, k + 1, 1, "#4a3418");
   }
   return c;
 }

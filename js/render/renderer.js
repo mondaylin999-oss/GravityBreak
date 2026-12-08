@@ -3,9 +3,9 @@ import { T } from "../engine/tilemap.js";
 import { buildSprites, buildKaiFrames, FPS } from "./sprites.js";
 import { buildBackground, buildTiles, THEMES } from "./theme.js";
 import { drawText, wrap, textWidth } from "./font.js";
-import { prect, hash2, makeCanvas, ctx2d } from "./canvas.js";
+import { prect, pline, hash2, makeCanvas, ctx2d } from "./canvas.js";
 import { electricState, ELECTRIC_CYCLE } from "../game/hazards.js";
-import { Drone, Soldier, Hunter, Guardian } from "../game/enemies.js";
+import { Drone, Soldier, Hunter, Guardian, Sentry } from "../game/enemies.js";
 import { MechBoss, WardenBoss, CoreBoss } from "../game/bosses.js";
 import { formatDelta, trialDelta, RUSH_LEVELS } from "../modes.js";
 import { swapKeyNames, DEFAULT_BINDINGS } from "../input/input.js";
@@ -197,6 +197,14 @@ export class Renderer {
         const a = time * 0.3 + i * 0.7;
         const r = 60 + ((i * 37) % 160);
         g.fillRect(240 + Math.cos(a) * r * 1.4, 135 + Math.sin(a) * r * 0.4, 1, 1);
+      }
+    } else if (name === "scar") {
+      // gold dust on a slow updraft — the Scar settling, not burning
+      for (let i = 0; i < (bg.weatherCount ?? 40); i++) {
+        const x = (hash2(i, 0, 3) * VIEW_W + Math.sin(time * 0.7 + i) * 8 - cam.x * 0.6) % VIEW_W;
+        const y = VIEW_H - ((hash2(i, 1, 3) * VIEW_H + time * 14) % VIEW_H);
+        g.fillStyle = i % 3 ? "#ffd76a" : "#ffe9a8";
+        g.fillRect((x + VIEW_W) % VIEW_W, y, 1, 1);
       }
     } else if (name === "lab") {
       g.fillStyle = "rgba(85,255,255,0.08)";
@@ -544,6 +552,19 @@ export class Renderer {
           g.setLineDash([]);
           g.globalAlpha = 1;
         }
+      } else if (e instanceof Sentry) {
+        this.blit(g, S.sentry, e.cx, e.y + e.h, 1, 1, flash);
+        if (e.state === "aim") {
+          // Tracked laser sight (Round 5, R5-1): the Soldier's laser
+          // language extended to 2D — the line follows the player while
+          // the sentry aims and brightens as the lock approaches. It is
+          // drawn to the live track point; at the lock beat the sentry
+          // fires and leaves "aim", so the line never lies about where
+          // the bolt will go: it goes to the last tracked point.
+          g.globalAlpha = 0.3 + (e.stateTime / (e.aimTime || 0.65)) * 0.55;
+          pline(g, e.cx, e.cy, e.trackX, e.trackY, "#ff4fd8", 1);
+          g.globalAlpha = 1;
+        }
       }
       g.restore();
       if (e.hp < e.maxHp) {
@@ -763,6 +784,16 @@ export class Renderer {
             prect(g, w.x0, w.y, w.x1 - w.x0, w.h, "#ff5577");
             prect(g, w.x0, w.y + 3, w.x1 - w.x0, w.h - 6, "#ffffff");
           } else if (blink) prect(g, w.x0, w.y, w.x1 - w.x0, 1, w.color);
+          break;
+        case "vbeam":
+          // Mech phase-3 side-laser (R5-6): the beam case stood upright —
+          // a flickering hairline while the electric cycle warns, the
+          // full red-white column while it is live.
+          if (w.active) {
+            prect(g, w.x - 2, w.y, w.w + 4, w.h, "rgba(255,51,85,0.35)");
+            prect(g, w.x, w.y, w.w, w.h, "#ff5577");
+            prect(g, w.x + 3, w.y, w.w - 6, w.h, "#ffffff");
+          } else if (blink) prect(g, w.x + Math.floor(w.w / 2), w.y, 1, w.h, w.color);
           break;
         case "marker":
           if (blink) {

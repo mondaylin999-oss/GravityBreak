@@ -236,8 +236,9 @@ test("checkpoints: full refill on first activation, +2 on re-pass, no farming (�
     s.player.vy = 0;
   };
   const stepAway = () => {
-    // Back to the level spawn (x=19) — the checkpoint is at x=2976, so
-    // this fully leaves its area and re-arms the entry edge.
+    // Back to the level spawn (x=19) — checkpoints[0] is at x=1488 since
+    // Pass 43 (R5-2) added the tile-93 checkpoint to 1-1, so this fully
+    // leaves its area and re-arms the entry edge.
     s.player.x = s.level.spawn.x;
     s.player.y = s.level.spawn.y;
     s.player.vx = 0;

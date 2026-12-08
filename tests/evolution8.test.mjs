@@ -21,10 +21,12 @@ const countTile = (p, t) => {
 };
 
 test("each world has a challenge-vault chip, scanning last in its level (§4.2)", () => {
-  const vaults = { "1-1": "1-1:chip4", "2-1": "2-1:chip3", "3-1": "3-1:chip2", "4-1": "4-1:chip2", "5-2": "5-2:chip2" };
+  // World 6 (R5-7) joins the pattern: 6-1's only chip is its floor-crate
+  // vault chip, so it scans last in its level by construction.
+  const vaults = { "1-1": "1-1:chip4", "2-1": "2-1:chip3", "3-1": "3-1:chip2", "4-1": "4-1:chip2", "5-2": "5-2:chip2", "6-1": "6-1:chip0" };
   let total = 0;
   for (const def of LEVELS) total += parseLevel(def).chips.length;
-  assert.equal(total, 33, "28 original chips + 5 vault chips");
+  assert.equal(total, 38, "33 through Pass 8 + 5 World 6 chips (R5-7)");
   for (const [levelId, chipId] of Object.entries(vaults)) {
     const { p } = tiles(levelId);
     const ids = p.chips.map((c) => c.id);

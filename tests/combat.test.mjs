@@ -43,15 +43,18 @@ test("combat check is deterministic (same seed, same fight)", () => {
 // is the one fight a route can never improvise, and the probe search is the
 // expensive one, so the suite keeps a single guardian), world 4's hunter
 // pack, and the Pass 7 variants (burst soldiers in 3-2/3-3, a rapid hunter
-// in 4-3). The full 42-enemy probe matrix runs via
-// `node tools/boss-bot.mjs combat` (see FIX_PASS_12.md).
+// in 4-3). The full 47-enemy probe matrix runs via
+// `node tools/boss-bot.mjs combat` (see FIX_PASS_12.md). Round 5 R5-1: the
+// sentry probes live in sentry.test.mjs; indices below follow the R5-1
+// census (4-1's burst soldier is #3 after the sentry placed ahead of it
+// in scan order; 3-3's stays #1 — no sentry ships in the Spire).
 const PROBES = [
   ["1-1", 0], ["1-1", 1],
   ["1-2", 0], ["1-2", 1], ["1-2", 2], ["1-2", 3],
   ["2-1", 0], ["2-1", 2],
   ["2-2", 0],
   ["3-2", 1], ["3-3", 1],
-  ["4-1", 0], ["4-1", 1], ["4-1", 2],
+  ["4-1", 0], ["4-1", 1], ["4-1", 3],
   ["4-3", 2],
 ];
 for (const [id, i] of PROBES) {

@@ -15,9 +15,11 @@ import { pressureCheck, makeHazards, makeCollapse } from "../tools/boss-bot.mjs"
  * on the levels that have them (4-1, 4-2, 4-3, 5-2), so the route must cross them
  * while they are off. 4-1 and 5-2 have no other timed hazard and are verified here
  * on the electric tiles alone.
+ * Round 5 Slice R5-7: World 6's hazard levels join the battery — 6-2
+ * (debris) and 6-3 (electric tiles, its only timed hazard, like 4-1).
  */
-const ELECTRIC_LEVELS = new Set(["4-1", "4-2", "4-3", "5-2"]);
-for (const id of ["1-2", "4-2", "4-3", "3-1", "3-2", "3-3", "4-1", "5-2"]) {
+const ELECTRIC_LEVELS = new Set(["4-1", "4-2", "4-3", "5-2", "6-3"]);
+for (const id of ["1-2", "4-2", "4-3", "3-1", "3-2", "3-3", "4-1", "5-2", "6-2", "6-3"]) {
   test(`pressure check finds a no-hit route through ${id} with the real hazards live`, () => {
     const r = pressureCheck(getLevel(id));
     assert.ok(r.ok, `${id}: ${r.error || "no surviving path"} after ${r.expansions} expansions`);
@@ -37,8 +39,10 @@ test("electric tiles are live in the pressure search: standing on one while it i
   const level = parseLevel(def);
   const hz = makeHazards(def, level.map, 101);
   assert.ok(hz.kind.includes("electric"), "4-3 adapter set should include electric");
-  // Tile (107,12) is electric: stand the player on it.
-  const tileX = 107 * TILE, tileY = 12 * TILE;
+  // Tile (139,12) is electric: stand the player on it. (Was (107,12)
+  // until Pass 45 inserted the furnace-lift room ahead of G4, shifting
+  // G4's conduit tiles +32 — the tile is data, not balance.)
+  const tileX = 139 * TILE, tileY = 12 * TILE;
   let dead = false;
   const stub = {
     player: { x: tileX, y: tileY, w: 10, h: 20, cx: tileX + 5, cy: tileY + 10 },

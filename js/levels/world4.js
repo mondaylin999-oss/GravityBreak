@@ -64,7 +64,7 @@ const F3 = room(`
 ................................
 .......DDD....DDD....DDD........
 ................................
-..K.............................
+..K...........................t.
 #####......................#####
 #####~~~~~~~~~~~~~~~~~~~~~~#####
 #####~~~~~~~~~~~~~~~~~~~~~~#####
@@ -114,15 +114,51 @@ const F5 = room(`
 ##############################
 `);
 
+// Evolution Pass 44 (R5-3): the FURNACE FLUE, a new room inserted into the
+// chain between F4 and F5 (no existing room's geometry changes; F5 simply
+// sits 30 tiles further right). An "up" zone — the shipped kind from 2-1 —
+// fills the shaft over the lava: drop to the pit floor, step in and fall
+// UP, walk the ceiling (crystals trace it), then drop out onto the far
+// ledge. The pit's last floor tile (local x10) sits inside the zone's edge
+// so the flip takes hold while the player is still fully supported — the
+// lava starts one tile later (x11).
+const F45 = room(`
+##############################
+##############################
+..............................
+.............o....o....o......
+..............................
+..............................
+..............................
+..............................
+..............................
+..............................
+..............................
+..............................
+#####....................#####
+#####....................#####
+#####...o................#####
+#####..T.................#####
+###########~~~~~~~~~~~~~~#####
+##############################
+`);
+
+const F45_OFF = 30 + 34 + 32 + 34; // tile offset of the flue room (F1+F2+F3+F4 widths)
+
 export const LEVEL_4_1 = {
   id: "4-1",
   world: 4,
   name: "FURNACE DESCENT",
-  rows: joinRooms(F1, F2, F3, F4, F5),
+  rows: joinRooms(F1, F2, F3, F4, F45, F5),
+  zones: [{ x: F45_OFF + 10, y: 2, w: 15, h: 14, type: "up" }],
+  // Terminal texts are assigned in SCAN ORDER: the flue terminal (pit
+  // floor, row 15) scans after the three row-12 terminals, so its text
+  // closes the array.
   terminals: [
     "ECHO: Lava below. One touch and you're done. The heat shimmer shows where it is.",
     "ECHO: Electric conduits. They pulse — wait for the spark to die, then run through.",
     "ECHO: Hunter robot. It tracks you and pounces. Dodge the leap, then hit it from behind.",
+    "ECHO: The furnace flue — the field in this shaft points UP. Drop to the pit floor, step in and fall up, then walk the ceiling and drop out the far side. Don't linger over the lava.",
   ],
   intro: [
     { who: "ECHO", text: "The Inferno Zone. NOVA's furnaces feed the gravity engine. It's hot enough to melt steel down here." },
@@ -305,14 +341,59 @@ const G5 = room(`
 ##############################
 `);
 
+// Evolution Pass 45 (R5-4): the FURNACE LIFT, a new room inserted into
+// the chain between G3 and G4 (no existing room's geometry changes; G4
+// and G5 sit 32 tiles further right). A vertical mover lift is the only
+// way across its lava lake: the lake is 22 tiles wide (beyond the
+// jump/double-jump/dash kit), the ceiling over it is an open flue —
+// flipping means falling up the flue to your death — and there are no
+// anchors. The bridge's underside is slag-spiked: the bot's first
+// crossing flipped onto it and ceiling-walked across, so the spikes
+// make the bridge a one-way surface — walked on top, never under. A
+// slag strut hangs from the bridge's middle for the same reason: the
+// bot's next line was a full-kit glide underneath it, and the strut
+// takes the glide's altitude band away. The dock ceilings are spiked
+// underneath too — a flipped landing pad that close to the bridge
+// made the lift optional.
+// Ride the lift from the dock to the high bridge, walk the
+// bridge, drop to the far bank. A checkpoint stands on the dock: the
+// firestorm resets behind it on respawn, and the lift is right there.
+// Terminal texts are assigned in SCAN ORDER: G1's (row 12) first, then
+// the lift room's (row 12, further right), then G4's — so the lift text
+// sits in the middle of the array.
+const G35 = room(`
+#####......................#####
+#####......................#####
+vvvvv......................vvvvv
+................................
+............o....o....o.........
+......o.###################.....
+........vvvvvvvv##vvvvvvvvv.....
+................##..............
+................##..............
+................##..............
+................##..............
+................................
+..T.K...........................
+#####......................#####
+#####~~~~~~~~~~~~~~~~~~~~~~#####
+#####~~~~~~~~~~~~~~~~~~~~~~#####
+#####~~~~~~~~~~~~~~~~~~~~~~#####
+################################
+`);
+
+const G35_OFF = 30 + 34 + 32; // tile offset of the lift room (G1+G2+G3 widths)
+
 export const LEVEL_4_3 = {
   id: "4-3",
   world: 4,
   name: "MELTDOWN RUN",
-  rows: joinRooms(G1, G2, G3, G4, G5),
+  rows: joinRooms(G1, G2, G3, G35, G4, G5),
   hazards: { chase: { speed: 88, delay: 3.0, kind: "flame" } },
+  movers: [{ x: G35_OFF + 5, y: 13, w: 3, dx: 0, dy: -8, speed: 52 }],
   terminals: [
     "ECHO: The furnace is venting a firestorm down this corridor. It's right behind us. RUN.",
+    "ECHO: The lift still runs on furnace pressure. Ride it up and cross high — the lake below is not forgiving, and the flue above it is open sky.",
     "ECHO: Two hunters. Don't fight them if you don't have to — the fire won't wait.",
   ],
   intro: [{ who: "ECHO", text: "Feed line ruptured — a wall of fire is coming down the corridor behind us!" }],

@@ -105,6 +105,7 @@ const TRACKS = {
   boss: { bpm: 150, root: 40, prog: [[0, 3, 7], [1, 4, 8], [0, 3, 7], [-1, 2, 6]], arp: [0, 2, 1, 2, 0, 2, 1, 3], drums: "KhKhShKhKhKhShSh", lead: 0.06, wave: "square" },
   endless: { bpm: 136, root: 45, prog: [[0, 3, 7], [3, 7, 10], [-2, 2, 5], [-4, 0, 3]], arp: [0, 1, 2, 1, 0, 2, 1, 2], drums: "K.hKS.hhK.hKS.hS", lead: 0.06, wave: "square" },
   victory: { bpm: 100, root: 48, prog: [[0, 4, 7], [5, 9, 12], [7, 11, 14], [0, 4, 7]], arp: [0, 1, 2, 1, 2, 1, 0, 1], drums: "K.......S.......", lead: 0.06, wave: "triangle" },
+  scar: { bpm: 92, root: 48, prog: [[0, 4, 7], [5, 9, 12], [-2, 2, 7], [0, 4, 7]], arp: [0, 1, 2, 1, 0, 2, 1, 2], drums: "K.......S.......", lead: 0.05, wave: "triangle" },
 };
 
 export class AudioSystem {

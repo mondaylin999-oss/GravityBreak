@@ -3,6 +3,7 @@ import { WORLD_2 } from "./world2.js";
 import { WORLD_3 } from "./world3.js";
 import { WORLD_4 } from "./world4.js";
 import { WORLD_5 } from "./world5.js";
+import { WORLD_6 } from "./world6.js";
 import { TRIAL_LEVELS } from "./trials.js";
 
 export const WORLDS = [
@@ -11,9 +12,10 @@ export const WORLDS = [
   { id: 3, name: "THE COLLAPSE", subtitle: "A city falling apart", theme: "collapse" },
   { id: 4, name: "INFERNO ZONE", subtitle: "Beneath the furnace", theme: "inferno" },
   { id: 5, name: "FINAL SINGULARITY", subtitle: "The engine's heart", theme: "core" },
+  { id: 6, name: "THE SCAR", subtitle: "Where gravity came back wrong", theme: "scar" },
 ];
 
-export const LEVELS = [LEVEL_1_1, LEVEL_1_2, LEVEL_1_3, ...WORLD_2, ...WORLD_3, ...WORLD_4, ...WORLD_5];
+export const LEVELS = [LEVEL_1_1, LEVEL_1_2, LEVEL_1_3, ...WORLD_2, ...WORLD_3, ...WORLD_4, ...WORLD_5, ...WORLD_6];
 
 export const BASE_ABILITIES = ["move", "jump", "sprint", "wall", "slide", "melee"];
 

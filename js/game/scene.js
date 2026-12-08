@@ -6,7 +6,7 @@ import { parseLevel } from "../levels/format.js";
 import { getLevel, abilitiesForLevel, LEVELS } from "../levels/levelManager.js";
 import { EndlessGenerator, CHUNK_W, CHUNK_H, multiplierFor } from "../levels/endless.js";
 import { ProjectilePool, ParticlePool } from "./pools.js";
-import { createEnemy } from "./enemies.js";
+import { createEnemy, ngPlusEnemy } from "./enemies.js";
 import { createBoss } from "./bosses.js";
 import { createHazards, ChaseWall, electricState, ELECTRIC_CYCLE, NGPLUS_HAZARD_FACTOR, ngPlusHazards, scaledElectricCycle } from "./hazards.js";
 import { createRng } from "../engine/rng.js";
@@ -72,10 +72,12 @@ export class GameScene {
     this.echo = opts.echo || null; // { levelId, best } — ECHO TRIALS gauntlet run (Round 3, Slice R3-6); best is the saved best time, shown by the HUD. Death respawns at checkpoints like Story: a trial is a level, not a one-life fight.
     this.dailySeed = opts.daily || null; // "YYYY-MM-DD" for a daily Endless run
     // NG+ / "Overdrive" (Evolution Pass 10, §7.3): a story replay with the
-    // full ability kit and hazards scaled by NGPLUS_HAZARD_FACTOR. Like the
-    // wrappers above it is a flag on the same simulation — the story path
-    // (ngplus off) is untouched, and the bots' NG+ pressure battery is the
-    // evidence that every hazard kind stays survivable at the new tempo.
+    // full ability kit and hazards scaled by NGPLUS_HAZARD_FACTOR — and,
+    // since Round 5 (R5-5), the enemies too (ngPlusEnemy, same rules:
+    // speeds up, telegraphs never shrink). Like the wrappers above it is
+    // a flag on the same simulation — the story path (ngplus off) is
+    // untouched, and the bots' NG+ pressure/combat batteries are the
+    // evidence that everything stays survivable at the new tempo.
     this.ngplus = !!opts.ngplus;
     this.electricCycle = this.ngplus ? scaledElectricCycle(NGPLUS_HAZARD_FACTOR) : ELECTRIC_CYCLE;
     // Assist options (Round 3, Slice R3-1): opt-in accessibility levers,
@@ -156,7 +158,13 @@ export class GameScene {
     // fight (plus the intermission refill, added by the shell) replaces
     // the full heal a fresh scene would start with.
     if (opts.hp != null) this.player.hp = Math.max(1, Math.min(this.maxHp, Math.round(opts.hp)));
-    this.enemies = this.level.enemies.map((e) => createEnemy(e.type, e.x, e.y, this.rng));
+    // NG+ (R5-5): enemies take the same tempo scaling as the hazards
+    // (ngPlusEnemy, §7.3 rules — speeds up, telegraphs never shrink).
+    // Story scenes never call it, so the story roster is untouched.
+    this.enemies = this.level.enemies.map((e) => {
+      const en = createEnemy(e.type, e.x, e.y, this.rng);
+      return this.ngplus ? ngPlusEnemy(en) : en;
+    });
     this.crystals = this.level.crystals.map((c) => ({ ...c, taken: false }));
     this.stats.crystalsTotal = this.crystals.length;
     this.chips = this.level.chips.map((c) => ({ ...c, taken: false, known: (opts.knownChips || []).includes(c.id) }));

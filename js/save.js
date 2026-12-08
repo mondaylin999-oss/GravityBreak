@@ -221,6 +221,13 @@ export function migrate(raw) {
       kills: num(s.stats?.kills, 0, 0, 1e9),
     },
   };
+  // World 6 (Round 5, Slice R5-7): the epilogue world chains from 5-3.
+  // A save that finished the story before World 6 existed has 5-3
+  // completed and storyComplete set, but nothing ever unlocked 6-1 for
+  // it (completeLevel only unlocks the next level at completion time).
+  // Grant the unlock here — progress is id-keyed, so this is data, not
+  // a schema change: the save stays v3.
+  if (out.progress.storyComplete && !out.progress.unlocked.includes("6-1")) out.progress.unlocked.push("6-1");
   return out;
 }
 

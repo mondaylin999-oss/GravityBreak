@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { ALL_ABILITIES, TILE } from "../js/config.js";
 import { EndlessGenerator, validateChunk, CHUNK_W, CHUNK_H } from "../js/levels/endless.js";
 import { ChaseWall, Debris, Helicopter, RisingLava, ELECTRIC_CYCLE, NGPLUS_HAZARD_FACTOR, electricState, ngPlusHazards, scaledElectricCycle } from "../js/game/hazards.js";
+import { createEnemy, ngPlusEnemy, Soldier, BurstSoldier, Hunter, SwiftHunter, Sentry } from "../js/game/enemies.js";
+import { createRng } from "../js/engine/rng.js";
+import { combatCheck, combatProbe } from "../tools/boss-bot.mjs";
 import { GameScene } from "../js/game/scene.js";
 import { abilitiesForLevel, getLevel, LEVELS } from "../js/levels/levelManager.js";
 import { parseLevel } from "../js/levels/format.js";
@@ -13,7 +16,9 @@ import { SaveManager, migrate, defaultSave } from "../js/save.js";
  * §4.4 chip-guard remainder. Each section pins the behaviour its item
  * shipped; the balance claims (per-hazard-kind survival at NG+ tempo)
  * rest on the bot batteries recorded in EVOLUTION_PASS_10.md, not on
- * these unit tests.
+ * these unit tests. The R5-5 section (Round 5) extends the §7.3 pins to
+ * the enemy scaling; its balance claims rest on the NG+ combat battery
+ * recorded in EVOLUTION_PASS_46.md.
  */
 
 /* ------------------------------------------------------------------ §7.3 NG+ hazard scaling */
@@ -87,6 +92,117 @@ test("an NG+ scene scales the gunship and debris clocks on 3-2 (§7.3)", () => {
   assert.equal(debris.interval, getLevel("3-2").hazards.debris.interval / NGPLUS_HAZARD_FACTOR);
   const lava = new GameScene({ levelId: "4-2", seed: 7, ngplus: true }).hazards.find((h) => h instanceof RisingLava);
   assert.equal(lava.speed, getLevel("4-2").hazards.risingLava.speed * NGPLUS_HAZARD_FACTOR);
+});
+
+/* ------------------------------------------------------------------ §7.3 NG+ enemy scaling (Round 5, R5-5) */
+
+test("ngPlusEnemy scales the Hunter family's speeds by the hazard factor (R5-5)", () => {
+  const F = NGPLUS_HAZARD_FACTOR;
+  const rng = createRng(7);
+  const h = createEnemy("hunter", 0, 0, rng);
+  const hs = ngPlusEnemy(h);
+  assert.ok(hs instanceof Hunter);
+  assert.notEqual(hs, h, "scaling returns a clone — the story instance is never mutated");
+  assert.equal(hs.chaseSpeed, 95 * F);
+  assert.equal(hs.pounceSpeed, 190 * F);
+  // The crouch telegraph and the recover window are fairness, not
+  // difficulty: both keep their story durations, as do the leap arc,
+  // the aggro range, HP and contact damage.
+  assert.equal(hs.crouchTime, h.crouchTime);
+  assert.equal(hs.recoverTime, h.recoverTime);
+  assert.equal(hs.pounceVy, h.pounceVy);
+  assert.equal(hs.aggroRange, h.aggroRange);
+  assert.equal(hs.hp, h.hp);
+  assert.equal(hs.contactDamage, h.contactDamage);
+  assert.equal(h.chaseSpeed, 95, "input untouched");
+
+  const sw = createEnemy("hunter-swift", 0, 0, rng);
+  const sws = ngPlusEnemy(sw);
+  assert.ok(sws instanceof SwiftHunter, "the clone keeps the variant class");
+  assert.equal(sws.variant, "swift");
+  assert.equal(sws.chaseSpeed, 138 * F, "the variant scales from its own tuned speeds");
+  assert.equal(sws.pounceSpeed, 250 * F);
+  assert.equal(sws.crouchTime, sw.crouchTime);
+});
+
+test("ngPlusEnemy shortens shooter cooldowns but never the aim telegraph (R5-5)", () => {
+  const F = NGPLUS_HAZARD_FACTOR;
+  const rng = createRng(7);
+  const cases = [
+    ["soldier", Soldier, 0.6, 0.9],
+    ["soldier-burst", BurstSoldier, 0.7, 1.1],
+    ["sentry", Sentry, 0.65, 1.5],
+  ];
+  for (const [type, cls, aim, cool] of cases) {
+    const e = createEnemy(type, 0, 0, rng);
+    const s = ngPlusEnemy(e);
+    assert.ok(s instanceof cls, type);
+    assert.equal(s.coolTime, cool / F, `${type}: the recovery rate divides by the factor`);
+    assert.equal(s.aimTime, aim, `${type}: the aim telegraph is the warning — it never shrinks`);
+    assert.equal(s.hp, e.hp, `${type}: HP unchanged`);
+    assert.equal(s.contactDamage, e.contactDamage, `${type}: contact damage unchanged`);
+    assert.equal(s.score, e.score, `${type}: score unchanged`);
+    assert.equal(e.coolTime, cool, `${type}: input not mutated`);
+  }
+  // The Sentry's bolt speed and range are not among the specced fields.
+  const sentry = ngPlusEnemy(createEnemy("sentry", 0, 0, rng));
+  assert.equal(sentry.boltSpeed, 175);
+  assert.equal(sentry.range, 210);
+});
+
+test("ngPlusEnemy passes Drone and Guardian through unchanged (R5-5)", () => {
+  const rng = createRng(7);
+  for (const type of ["drone", "guardian"]) {
+    const e = createEnemy(type, 40, 80, rng);
+    const s = ngPlusEnemy(e);
+    assert.ok(s instanceof e.constructor, type);
+    // Neither type exposes a Pass-7 tuning field — their behaviours are
+    // single hardcoded telegraphs (dive wind-up, pulse charge) — so no
+    // own property may move.
+    assert.deepEqual({ ...s }, { ...e }, `${type}: every field identical`);
+  }
+  assert.equal(ngPlusEnemy(null), null);
+});
+
+test("an NG+ scene fields the scaled roster; a story scene fields the story roster (R5-5)", () => {
+  const F = NGPLUS_HAZARD_FACTOR;
+  // 4-3 carries one of each scaled kind: soldier, hunter, hunter-swift,
+  // soldier-burst. Same seed → the same roster in the same order; only
+  // the specced fields may differ.
+  const story = new GameScene({ levelId: "4-3", seed: 7 });
+  const ng = new GameScene({ levelId: "4-3", seed: 7, ngplus: true });
+  assert.equal(ng.enemies.length, story.enemies.length);
+  story.enemies.forEach((e, i) => {
+    const s = ng.enemies[i];
+    assert.equal(s.constructor, e.constructor, `enemy #${i} class`);
+    if (typeof e.chaseSpeed === "number") assert.equal(s.chaseSpeed, e.chaseSpeed * F, `enemy #${i} chase speed`);
+    if (typeof e.pounceSpeed === "number") assert.equal(s.pounceSpeed, e.pounceSpeed * F, `enemy #${i} pounce speed`);
+    if (typeof e.coolTime === "number") assert.equal(s.coolTime, e.coolTime / F, `enemy #${i} cooldown`);
+    if (typeof e.aimTime === "number") assert.equal(s.aimTime, e.aimTime, `enemy #${i} aim telegraph never shrinks`);
+    assert.equal(s.hp, e.hp, `enemy #${i} HP`);
+    assert.equal(s.x, e.x, `enemy #${i} placement`);
+    assert.equal(s.y, e.y, `enemy #${i} placement`);
+  });
+  // 1-1 is drones only: the NG+ roster is field-for-field the story one.
+  const sDrones = new GameScene({ levelId: "1-1", seed: 7 }).enemies;
+  const nDrones = new GameScene({ levelId: "1-1", seed: 7, ngplus: true }).enemies;
+  sDrones.forEach((e, i) => assert.deepEqual({ ...nDrones[i] }, { ...e }, `drone #${i} identical`));
+});
+
+test("the combat bot's NG+ mode kills scaled enemies with the full kit (R5-5)", () => {
+  // One probe per scaled behaviour family (soldier cooldown, sentry
+  // cooldown, swift-hunter speeds), mirroring combat.test.mjs's
+  // representative-probe discipline; the full NG+ matrix runs via
+  // `node tools/boss-bot.mjs combat-ng`.
+  for (const [id, i] of [["2-1", 2], ["3-1", 2], ["4-2", 1]]) {
+    const def = getLevel(id);
+    const e = parseLevel(def).enemies[i];
+    const r = combatProbe(def, i, { ngplus: true });
+    assert.ok(r.ok, `${id} ${e.type} #${i} at NG+ tempo: ${r.error || "not killed"} after ${r.expansions} expansions`);
+    assert.ok(r.hpLeft >= 1, `${id} ${e.type} #${i}: player survives the NG+ fight`);
+  }
+  const route = combatCheck(getLevel("2-1"), { ngplus: true });
+  assert.ok(route.ok, `2-1 route at NG+ tempo: ${route.error || "no surviving route"} after ${route.expansions} expansions`);
 });
 
 test("NG+ unlock is storyComplete, and clears persist inside schema v3 (§7.3)", () => {
@@ -165,7 +281,12 @@ test("every platform chip that can hold guards has them; the census is unchanged
   // (Pass 8's three + Pass 10's four). The rest are floating, on 3-wide
   // platforms, inside vaults, or over hazards — EVOLUTION_PASS_10.md
   // documents each one; guards there would need new geometry, not crates.
-  const GUARDED = ["1-1:chip3", "4-1:chip1", "5-2:chip0", "2-2:chip0", "4-3:chip0", "4-3:chip1", "5-2:chip1"];
+  // World 6 (R5-7, EVOLUTION_PASS_48.md) audited its five the same way:
+  // 6-2:chip1 (5-wide shelf) and 6-3:chip1 (5-wide platform) fit the
+  // pattern and carry it; 6-1:chip0 sits inside its vault, 6-2:chip0
+  // floats in the anomaly zone, and 6-3:chip0 is enemy-guarded (sentry
+  // ledge + guardian arena) on a platform too short for the right crate.
+  const GUARDED = ["1-1:chip3", "4-1:chip1", "5-2:chip0", "2-2:chip0", "4-3:chip0", "4-3:chip1", "5-2:chip1", "6-2:chip1", "6-3:chip1"];
   let total = 0;
   for (const def of LEVELS) {
     const lvl = parseLevel(def);
@@ -179,5 +300,5 @@ test("every platform chip that can hold guards has them; the census is unchanged
       assert.equal(def.rows[c.ty + 1][c.tx + 2], "#", `${c.id} right crate stands on the platform`);
     }
   }
-  assert.equal(total, 33, "chip census unchanged (guards are crates, not chips)");
+  assert.equal(total, 38, "chip census 38 after World 6 (guards are crates, not chips)");
 });

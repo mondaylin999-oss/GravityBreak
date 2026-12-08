@@ -80,17 +80,17 @@ function paintOf(bg) {
   return JSON.stringify(rects);
 }
 
-const LEVEL_IDS = ["1-1", "1-2", "1-3", "2-1", "2-2", "2-3", "3-1", "3-2", "3-3", "4-1", "4-2", "4-3", "5-1", "5-2", "5-3"];
+const LEVEL_IDS = ["1-1", "1-2", "1-3", "2-1", "2-2", "2-3", "3-1", "3-2", "3-3", "4-1", "4-2", "4-3", "5-1", "5-2", "5-3", "6-1", "6-2", "6-3"];
 
 test("levelSeed is deterministic, a uint32, and distinct per level id", () => {
   assert.equal(levelSeed("1-1"), levelSeed("1-1"));
   assert.ok(Number.isInteger(levelSeed("1-1")) && levelSeed("1-1") >= 0 && levelSeed("1-1") < 2 ** 32);
   const seeds = new Set(LEVEL_IDS.map(levelSeed));
-  assert.equal(seeds.size, LEVEL_IDS.length, "all 15 story levels hash to different seeds");
+  assert.equal(seeds.size, LEVEL_IDS.length, "all 18 story levels hash to different seeds");
 });
 
 test("buildBackground is deterministic per (theme, level)", () => {
-  for (const themeId of [1, 2, 3, 4, 5]) {
+  for (const themeId of [1, 2, 3, 4, 5, 6]) {
     for (const id of ["1-1", "2-3", "5-2"]) {
       assert.equal(paintOf(buildBackground(themeId, id)), paintOf(buildBackground(themeId, id)), `theme ${themeId} level ${id}`);
     }
@@ -98,7 +98,7 @@ test("buildBackground is deterministic per (theme, level)", () => {
 });
 
 test("two levels of one world paint different backdrops, in every world", () => {
-  for (let world = 1; world <= 5; world++) {
+  for (let world = 1; world <= 6; world++) {
     const a = paintOf(buildBackground(world, `${world}-1`));
     const b = paintOf(buildBackground(world, `${world}-2`));
     const c = paintOf(buildBackground(world, `${world}-3`));
@@ -108,7 +108,7 @@ test("two levels of one world paint different backdrops, in every world", () => 
 });
 
 test("the plain theme backdrop is unchanged by the slice: no seed, null and 'endless' agree, seeded differs", () => {
-  for (let themeId = 0; themeId <= 5; themeId++) {
+  for (let themeId = 0; themeId <= 6; themeId++) {
     const plain = paintOf(buildBackground(themeId));
     assert.equal(plain, paintOf(buildBackground(themeId, null)), `theme ${themeId}: null seed differs from plain`);
     assert.equal(plain, paintOf(buildBackground(themeId, "endless")), `theme ${themeId}: 'endless' differs from plain`);
@@ -117,7 +117,7 @@ test("the plain theme backdrop is unchanged by the slice: no seed, null and 'end
 });
 
 test("fogBand exists only when seeded, inside the viewport, and varies per level", () => {
-  for (const themeId of [1, 2, 3, 4, 5]) {
+  for (const themeId of [1, 2, 3, 4, 5, 6]) {
     assert.equal(buildBackground(themeId).fogBand, null, `theme ${themeId}: plain backdrop carries a fog band`);
     const bands = [`${themeId}-1`, `${themeId}-2`, `${themeId}-3`].map((id) => buildBackground(themeId, id).fogBand);
     for (const b of bands) {
@@ -130,7 +130,7 @@ test("fogBand exists only when seeded, inside the viewport, and varies per level
 });
 
 test("weatherCount is null when plain, in band when seeded, and varies per level", () => {
-  for (const themeId of [1, 2, 3, 4, 5]) {
+  for (const themeId of [1, 2, 3, 4, 5, 6]) {
     assert.equal(buildBackground(themeId).weatherCount, null, `theme ${themeId}: plain backdrop carries a weather count`);
     const counts = [`${themeId}-1`, `${themeId}-2`, `${themeId}-3`].map((id) => buildBackground(themeId, id).weatherCount);
     if (themeId === 2) {

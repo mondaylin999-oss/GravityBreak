@@ -40,7 +40,7 @@ test("par times cover every level and are positive", () => {
 test("chip lore covers exactly the chips the levels contain", () => {
   const ids = [];
   for (const def of LEVELS) for (const c of parseLevel(def).chips) ids.push(c.id);
-  assert.equal(ids.length, 33, "the game ships 33 data chips (28 route chips + 5 challenge-vault chips, Evolution Pass 8)");
+  assert.equal(ids.length, 38, "the game ships 38 data chips (33 through Evolution Pass 8 + 5 World 6 chips, R5-7)");
   assert.deepEqual(Object.keys(CHIP_LORE).sort(), ids.sort(), "every chip decrypts a lore fragment, and no fragment is orphaned");
   for (const lore of Object.values(CHIP_LORE)) {
     assert.ok(lore.title.length > 0 && lore.text.length > 20, "fragments have a title and real text");

@@ -29,7 +29,7 @@ const ABILITY_TEXT = {
   grapple: ["GRAPPLE", "PRESS E NEAR A GLOWING ANCHOR"],
 };
 
-const MUSIC_FOR_WORLD = { 1: "city", 2: "lab", 3: "collapse", 4: "inferno", 5: "core" };
+const MUSIC_FOR_WORLD = { 1: "city", 2: "lab", 3: "collapse", 4: "inferno", 5: "core", 6: "scar" };
 
 // Particle spawn multiplier while reduced-flash effects are in force
 // (Fix Pass 10): bursts still read, but at a quarter of their size.
@@ -744,7 +744,7 @@ class Game {
     this.applySettings();
     this.hideScreens();
     this.audio.playMusic(def.boss ? "boss" : MUSIC_FOR_WORLD[def.world]);
-    this.renderer.showBanner("OVERDRIVE — NG+", `${id} ${def.name} · FULL KIT · HAZARDS +25%`, 2.5);
+    this.renderer.showBanner("OVERDRIVE — NG+", `${id} ${def.name} · FULL KIT · HAZARDS + ENEMIES +25%`, 2.5);
     this.beginPlay();
   }
 

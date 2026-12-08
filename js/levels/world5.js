@@ -111,6 +111,49 @@ const S5 = room(`
 ##############################
 `);
 
+// Evolution Pass 45 (R5-4): the DRIFT PLATFORM, a new room inserted
+// into the chain between S4 and S5 (no existing room's geometry
+// changes; S5 sits 34 tiles further right, and its anomaly zone and
+// checkpoint shift with it). A mover drifts a rail over a 22-tile
+// spike field — the game's last mover lesson, in the level that mixes
+// every field. The rail climbs diagonally to a high exit bank: the
+// bot's first (flat) version was jumped outright — the jump kit spans
+// ~21 tiles at equal height, and still caught the high bank's corner
+// at 18 — so the field is widened as well as the bank raised: the far
+// bank stands 5 tiles higher than the launch bank and 22 tiles away,
+// beyond the arc's reach. The spike bed seals
+// the dive-flip line (falling in is the hazard, not a setup), the
+// ceiling is spiked wall to wall like S2's (no flipped ceiling-walk
+// inside the room), and there are no anchors: the platform is the
+// only floor there is.
+// A checkpoint stands on the
+// entry bank, so a spike death restarts at the rail, not back in S4.
+// Terminal texts are assigned in SCAN ORDER: the drift terminal (row
+// 13, far right) scans after S1's spawn terminal, so its text closes
+// the array.
+const S45 = room(`
+##################################
+##################################
+vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
+..................................
+..................................
+..................................
+..................................
+..................................
+......................o...........
+..................o.........######
+..............o.............######
+..........o.................######
+....K.......................######
+..T.........................######
+######......................######
+######^^^^^^^^^^^^^^^^^^^^^^######
+######^^^^^^^^^^^^^^^^^^^^^^######
+##################################
+`);
+
+const S45_OFF = 30 + 34 + 32 + 34; // tile offset of the drift room (S1+S2+S3+S4 widths)
+
 const O2 = 30;
 const O3 = O2 + 34;
 const O4 = O3 + 32;
@@ -119,7 +162,8 @@ export const LEVEL_5_1 = {
   id: "5-1",
   world: 5,
   name: "EVENT HORIZON",
-  rows: joinRooms(S1, S2, S3, S4, S5),
+  rows: joinRooms(S1, S2, S3, S4, S45, S5),
+  movers: [{ x: S45_OFF + 5, y: 13, w: 3, dx: 20, dy: -5, speed: 52 }],
   zones: [
     // Evolution Pass 9 (§3.4): a gravity well over S1's first spike gap —
     // the teaching placement. It pulls the airborne player toward its
@@ -129,7 +173,9 @@ export const LEVEL_5_1 = {
     { x: O2 + 4, y: 2, w: 26, h: 14, type: "anomaly" },
     { x: O3 + 5, y: 2, w: 22, h: 12, type: "zero" },
     { x: O4 + 9, y: 2, w: 25, h: 14, type: "up" },
-    { x: 132, y: 2, w: 26, h: 14, type: "anomaly" },
+    // S5's anomaly field — x was 132 before Pass 45 inserted the drift
+    // room ahead of S5; it shifts +34 with its room.
+    { x: 166, y: 2, w: 26, h: 14, type: "anomaly" },
   ],
   // Terminal texts are assigned in SCAN ORDER: S2's terminal first,
   // then S4's, then S3's (added in Evolution Pass 8, §9), then S1's at
@@ -141,6 +187,7 @@ export const LEVEL_5_1 = {
     "ECHO: That vault is inside a reversed well. Gravity points up in there — the chip is on its ceiling.",
     "ECHO: Zero gravity over a spike pit. Use the anchors to pull yourself across, or steer carefully.",
     "ECHO: The Singularity's heart. Every field you've survived is loose in here at once — anomalies, dead zones, reversed wells. Stay adaptable, and watch the last room: gravity there flips on its own. The green field over the first gap is a gravity well: it pulls you while you are airborne. Don't fight it — let it bend your jump across.",
+    "ECHO: A drift platform still runs its rail over the spike field. Ride it across — the ceiling is spiked, so out here the platform is the only floor there is.",
   ],
   intro: [
     { who: "ECHO", text: "We're inside the Singularity's field. Gravity here changes from one step to the next." },
@@ -230,7 +277,7 @@ const R4 = room(`
 ....................................
 ................g...................
 ....................................
-..T....................R............
+..T.....t................R..........
 ###############B####################
 #######.................############
 #######.o.o...........*.############

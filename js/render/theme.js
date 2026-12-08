@@ -3,7 +3,7 @@ import { makeCanvas, ctx2d, prect, hash2, pline } from "./canvas.js";
 
 /*
  * Per-world visual themes: procedurally painted parallax layers and tile textures.
- * Theme ids follow world numbers (1..5); 0 is Endless (a night skyline remix).
+ * Theme ids follow world numbers (1..6); 0 is Endless (a night skyline remix).
  */
 
 export const THEMES = {
@@ -13,6 +13,7 @@ export const THEMES = {
   3: { name: "collapse", sky: ["#14040a", "#3a0d18", "#8a2a1a"], tile: ["#3e3434", "#5a4a48", "#241d1e"], edge: "#ffb347", accent: "#ff3355", fog: "#a0401a" },
   4: { name: "inferno", sky: ["#100204", "#3a0806", "#a02a06"], tile: ["#3a2420", "#56342a", "#1e1210"], edge: "#ff6a00", accent: "#ffcc33", fog: "#ff4400" },
   5: { name: "core", sky: ["#020108", "#120a2c", "#2a0f4a"], tile: ["#1e1838", "#2e2556", "#100c20"], edge: "#a07cff", accent: "#ff4fd8", fog: "#6a2aa0" },
+  6: { name: "scar", sky: ["#0b0616", "#33183f", "#8a5a2a"], tile: ["#3b3549", "#574e6e", "#262033"], edge: "#ffd76a", accent: "#ffe9a8", fog: "#c78a3a" },
 };
 
 const LAYER_W = 512;
@@ -163,6 +164,22 @@ export function buildBackground(themeId, levelId) {
       const h = 18 + Math.sin(x * 0.07) * 6 + Math.sin(x * 0.23) * 3 + (seeded ? ls % 7 : 0);
       prect(gn, x, VIEW_H - h, 1, h, "#1c0503");
     }
+  } else if (name === "scar") {
+    // a low pale sun over a broken ridge; gold shards still drifting
+    // where the Core's disc used to turn
+    for (let y = -30; y < 30; y++)
+      for (let x = -30; x < 30; x++) if (x * x + y * y < 850) prect(gs, 356 + x, 96 + y, 1, 1, x * x + y * y < 500 ? "#ffe9a8" : "#c78a3a");
+    skyline(gf, S(91), VIEW_H, 50, 120, "#241430", ["#ffd76a"], 0.1);
+    for (let i = 0; i < 16; i++) {
+      const x = Math.floor(hash2(i, 0, S(93)) * LAYER_W);
+      const y = Math.floor(hash2(i, 1, S(93)) * VIEW_H * 0.7);
+      const s = 3 + Math.floor(hash2(i, 2, S(93)) * 8);
+      for (let k = 0; k < s; k++) prect(i % 2 ? gf : gm, x - k / 2, y + k, k + 1, 1, i % 2 ? "#3a2440" : "#57402a");
+    }
+    for (let x = 0; x < LAYER_W; x++) {
+      const h = 14 + Math.sin(x * 0.05) * 5 + Math.sin(x * 0.19) * 3 + (seeded ? ls % 5 : 0);
+      prect(gn, x, VIEW_H - h, 1, h, "#170d20");
+    }
   } else if (name === "core") {
     // accretion rings painted on the sky; floating shards
     for (let r = 160; r > 30; r -= 3) {
@@ -193,7 +210,7 @@ export function buildBackground(themeId, levelId) {
     ? null
     : name === "city" || name === "endless"
       ? 44 + Math.floor(hash2(ls, 2, 0) * 32)
-      : name === "inferno" || name === "collapse" || name === "core"
+      : name === "inferno" || name === "collapse" || name === "core" || name === "scar"
         ? 30 + Math.floor(hash2(ls, 3, 0) * 24)
         : null;
   return { sky, layers, theme: T, fogBand, weatherCount };
@@ -236,6 +253,10 @@ export function buildTiles(themeId) {
         break;
       case "core":
         if (v < 2) pline(g, 3, 13, 12, 2 + v * 4, "#5a2a9a");
+        break;
+      case "scar":
+        if (v % 2 === 0) pline(g, 2, 12, 13, 4 + v, "#c78a3a");
+        if (v === 3) prect(g, 6, 6, 3, 2, "#ffd76a");
         break;
       default:
         prect(g, 0, 7, 16, 1, lo);

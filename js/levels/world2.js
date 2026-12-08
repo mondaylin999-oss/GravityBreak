@@ -28,6 +28,10 @@ const L1_A = room(`
 // between the gravity unlock (room A) and the first real hazard (room B):
 // a floor barrier too tall to jump forces a flip, a ceiling barrier forces
 // the flip back. Crystals trace both legs of the path.
+// Evolution Pass 43 (R5-2): the K on this room's exit floor is new —
+// 2-1's first segment was 129 tiles; it is now 61, with 68 to the next
+// checkpoint, both inside the game's 56–69 norm. It sits after the
+// no-hazard flip lesson, before the first hazard room.
 const L1_SB = room(`
 ################################
 ################################
@@ -44,7 +48,7 @@ const L1_SB = room(`
 ..........##....................
 ..........##....................
 ....o.o...##............o.o.....
-..T.......##....................
+..T.......##..................K.
 ################################
 ################################
 `);
@@ -220,7 +224,7 @@ const L2_C = room(`
 ..K.............................
 ................................
 ................................
-................................
+.......t........................
 ##########.............#########
 ##########.............#########
 `);
@@ -291,7 +295,10 @@ export const LEVEL_2_2 = {
     "ECHO: This corridor is a gravity anomaly — gravity flips by itself every few seconds. Time your crossing.",
     "ECHO: Zero-gravity chamber. Steer with the movement keys — and keep away from the walls. They're spiked.",
   ],
-  intro: [{ who: "ECHO", text: "Gravity wells ahead. Some are frozen, some are reversed, and one is completely unstable." }],
+  intro: [
+    { who: "ECHO", text: "Gravity wells ahead. Some are frozen, some are reversed, and one is completely unstable." },
+    { who: "ECHO", text: "And the lab has bolted down sentry pods since your last visit. Their sight-line tracks you, then locks — the shot goes where you were standing. Move on the lock: flip, dash, drop." },
+  ],
   outro: [
     { who: "DIRECTOR VANCE", text: "Impressive, 07. The Warden was built for exactly this kind of nuisance." },
     { who: "ECHO", text: "The Gravity Warden — the lab's enforcer. It bends gravity in the whole chamber." },

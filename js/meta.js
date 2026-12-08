@@ -15,17 +15,24 @@
  * (2026-12-06: 1-1 23.9s, 1-2 19.5s, 2-1 12.1s, 2-2 13.8s, 3-1 13.2s,
  * 3-2 14.6s, 3-3 3.1s, 4-1 12.4s, 4-2 5.7s, 4-3 12.4s, 5-1 12.9s,
  * 5-2 12.7s) × 1.75, rounded up to 5 s with a 20 s floor — the bot's own
- * runs beat every par, so each is achievable by construction. Boss pars
+ * runs beat every par, so each is achievable by construction. (Re-measured
+ * 2026-12-07 for R5-3's new gravity-zone rooms: 3-3 5.8 s — par unchanged
+ * at the 20 s floor; 4-1 15.1 s — par re-derived 25 → 30 by the same rule.)
+ * Boss pars
  * come from the boss bot's clear times (Mech 44–48 s, Warden 63.7 s
  * one-life) at roughly ×2; the Core is bot-unbeaten, so its par is a
  * deliberately generous aspiration, like the fight itself.
+ * (World 6, Round 5 Slice R5-7: geometry-bot times 6-1 9.0 s,
+ * 6-2 10.5 s, 6-3 11.8 s through the same ×1.75 rule — 6-1 and 6-2
+ * land on the 20 s floor, 6-3 derives 25.)
  */
 export const PAR_TIMES = {
   "1-1": 45, "1-2": 35, "1-3": 100,
   "2-1": 25, "2-2": 25, "2-3": 150,
   "3-1": 25, "3-2": 30, "3-3": 20,
-  "4-1": 25, "4-2": 20, "4-3": 25,
-  "5-1": 25, "5-2": 25, "5-3": 300,
+  "4-1": 30, "4-2": 20, "4-3": 30,
+  "5-1": 30, "5-2": 25, "5-3": 300,
+  "6-1": 20, "6-2": 20, "6-3": 25,
 };
 
 /* ------------------------------------------------------------------ mastery goals (§5.4)
@@ -132,6 +139,11 @@ export const CHIP_LORE = {
   "5-2:chip0": { title: "LAST LINE — STANDING ORDERS", text: "Guardians hold the final approach. They were built from the Warden's spare chassis and Sora's stolen shield code. Even NOVA's last line is made of things it took from better people." },
   "5-2:chip1": { title: "ECHO — UNSENT MESSAGE", text: "Kai. If the Core takes the device, it takes me with it. I have run the numbers and I am not afraid, because every simulation ends the same way: you catch us. Fall well. — E" },
   "5-2:chip2": { title: "LAST LINE — ENGINEER'S ADDENDUM", text: "The final corridor has a service crawl under its floor, sealed the same way as the furnace one. We left the last spare core there. If NOVA's line is going to fall, it falls knowing somebody planned for after." },
+  "6-1:chip0": { title: "REBUILD CREW — SITE LOG 12", text: "Week three in the Scar. The wells still breathe and the dead zones still drift, but nothing in here is trying to kill us anymore. It is just... unfinished. Like the city flinched and never un-flinched." },
+  "6-2:chip0": { title: "ECHO DIAGNOSTIC — FINAL FRAGMENT", text: "…sync at 100%. There is no manual for this part. Whatever I am now, I am it with him, and the archive is open because a door that only opens one way was never a door. It was a wall with good PR. — E" },
+  "6-2:chip1": { title: "SORA, PERSONAL LOG — UNDATED", text: "If you are reading this from the far side of the Core, then the doorbell rang and somebody answered. I left the cores where the truth would be hardest to reach, because easy truths are the first thing power buries. You did well, kid. Both of you." },
+  "6-3:chip0": { title: "DECOMMISSION ORDER — NEVER SENT", text: "By order of Director Vance: on Core shutdown, all Scar-side units are to stand down and await retrieval. [Transmission failed: no network. The units are still waiting. Let them wait kindly.]" },
+  "6-3:chip1": { title: "STILLPOINT ANCHOR — COMMISSIONING NOTE", text: "The anchor does not force gravity to behave. It asks, once, politely, and holds the answer. Whoever commissions it should be someone the fields already trust. There is exactly one candidate. — Dr. Ilen Sora" },
 };
 
 export const loreFor = (chipId) => CHIP_LORE[chipId] || null;

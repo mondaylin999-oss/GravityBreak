@@ -38,7 +38,7 @@ const A2 = room(`
 .....................*........
 ..............................
 ...T..................CCCC....
-..............................
+............................t.
 CCC.......................####
 ..........................####
 ..........................####
@@ -104,7 +104,7 @@ const A5 = room(`
 ..................................
 ........................########..
 ....................d...B..oo.*#..
-..K.....................B......#E.
+..K.....................B..t...#E.
 ######.................###########
 ######.................###########
 ######.................###########
@@ -244,26 +244,43 @@ const B5 = room(`
 ###############^^^^^^^########
 `);
 
+// Evolution Pass 45 (R5-4): the exit room's collapse-tile bridge is now
+// a COLLAPSE-BRIDGE RIDE. The room is widened by 10 tiles inside the gap
+// (the terminal and checkpoint side is untouched, so the "Last stretch"
+// terminal still stands at global (160,12)); the CCCCCCC span is gone
+// and a mover ferries the gap at the old bridge's height. The gap is
+// 24 tiles of open sky at floor level and 26 at bridge height — beyond
+// the jump/double-jump/dash kit, with no ceiling to flip to and no
+// anchor to grapple — so the ferry is the only route, not a garnish.
+// Crystals trace the ride line at row 7, two of them over the widened
+// span. The gunship and debris stay live for the whole crossing. The
+// exit block's gap-facing column is spike wreckage (<): without it the
+// bot proved a dive-flip line that wall-climbs the block's face in
+// reversed gravity and skips the ferry entirely (25,134 expansions,
+// mover-less) — the spikes make the face untouchable, and the ferry
+// (4,311 expansions with it present) is the only way across.
 const B6 = room(`
-....................................
-....................................
-....................................
-....................................
-....................................
-....................................
-....................................
-...........o.o.o....................
-....................................
-..........CCCCCC....................
-....................................
-.............................E......
-..T..................###############
-.....................###############
-#######..............###############
-#######..............###############
-#######..............###############
-#######..............###############
+..............................................
+..............................................
+..............................................
+..............................................
+..............................................
+..............................................
+..............................................
+...........o.o.o.....o...o....................
+..............................................
+..............................................
+..............................................
+.......................................E......
+..T............................<##############
+...............................<##############
+#######........................<##############
+#######........................<##############
+#######........................<##############
+#######........................<##############
 `);
+
+const B6_OFF = 30 + 34 + 30 + 34 + 30; // tile offset of room B6 (B1+B2+B3+B4+B5 widths)
 
 export const LEVEL_3_2 = {
   id: "3-2",
@@ -271,12 +288,13 @@ export const LEVEL_3_2 = {
   name: "GUNSHIP PURSUIT",
   rows: joinRooms(B1, B2, B3, B4, B5, B6),
   hazards: { helicopter: { fireInterval: 2.3 }, debris: { interval: 2.4 } },
+  movers: [{ x: B6_OFF + 7, y: 9, w: 3, dx: 20, dy: 0, speed: 60 }],
   // Scan order puts the END-of-level terminal first (topmost row), so
   // "Last stretch" leads the array. (Fixed in Evolution Pass 8, §9: the
   // gunship warning used to appear at the exit and "Last stretch" at
   // the start.)
   terminals: [
-    "ECHO: Last stretch. The bridge ahead is coming down. Don't stop.",
+    "ECHO: Last stretch. The bridge is coming down — its last span still ferries across the gap. Ride it. Don't stop.",
     "ECHO: The gunship paints a red line before every burst. Get out of the line before it fires — or break its line of sight.",
   ],
   intro: [
@@ -290,6 +308,12 @@ export const LEVEL_3_2 = {
 };
 
 // 3-3: a tall tower climb. One tall "room" that the camera follows upward.
+// Evolution Pass 44 (R5-3): a 12-row ZERO-G DRIFT CHAMBER is inserted into
+// the climb between the burst-soldier ledge and the grapple shaft below it
+// (new rows 29-40) — the Spire's first gravity zone, pairing the grapple
+// with free drift. No existing row's geometry changes; everything below
+// the insertion simply sits 12 rows lower. The chamber terminal stands on
+// the upper drift platform.
 const SPIRE = room(`
 ####################################
 ####################################
@@ -320,6 +344,18 @@ const SPIRE = room(`
 ##..................................
 ##..........................S.......
 ##.......................#########..
+##..................................
+##..................................
+##...............T.......o..........
+##..............####................
+##..................................
+##.................H................
+##..........o...........o...........
+##..................................
+##.....................####.........
+##..................................
+##.....o............................
+##..................................
 ##.................................#
 ##.......H.........................#
 ##.................................#
@@ -350,7 +386,15 @@ export const LEVEL_3_3 = {
   name: "THE SPIRE",
   rows: SPIRE,
   hazards: { debris: { interval: 1.9 } },
-  terminals: ["ECHO: Up. All the way up. The extraction point is on the roof — and remember you can flip gravity to fall upward."],
+  // R5-3: the drift chamber (inserted rows 29-40) is a zero-gravity zone —
+  // the shipped "zero" kind from 2-2, no new zone physics.
+  zones: [{ x: 2, y: 29, w: 32, h: 12, type: "zero" }],
+  // Terminal texts are assigned in SCAN ORDER: the chamber terminal (row
+  // 31) scans before the spawn terminal, so its text leads the array.
+  terminals: [
+    "ECHO: A dead field — the Spire's gravity cuts out across this whole stretch. You won't fall here; you drift. Steer both ways, ride the grapple anchor, and use the platforms when debris rains.",
+    "ECHO: Up. All the way up. The extraction point is on the roof — and remember you can flip gravity to fall upward.",
+  ],
   intro: [{ who: "ECHO", text: "The Spire is collapsing floor by floor. Climb — the roof hatch leads down to the Inferno Zone access shaft." }],
   outro: [
     { who: "ECHO", text: "Roof reached. The access shaft runs straight down into NOVA's reactor furnaces." },

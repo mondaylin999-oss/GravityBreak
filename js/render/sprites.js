@@ -307,6 +307,31 @@ const GUARDIAN = [
 ];
 const GUARDIAN_PAL = { c: "#120a24", d: "#3b2a6b", e: "#5a44a3", f: "#8a6fe0", g: "#c9a7ff", h: "#ffffff" };
 
+// Sentry gun-pod (Round 5, R5-1): a dome turret on a tripod base. The sprite
+// is symmetric — direction is told by the tracked laser sight the renderer
+// draws while it aims, and by the magenta eye band.
+const SENTRY = [
+  "......cccc......",
+  "....ccddddcc....",
+  "...cdeeeeeedc...",
+  "..cdeeggggeedc..",
+  "..cdeffffffedc..",
+  "..cdeffffffedc..",
+  "...cdeeeeeedc...",
+  "....ccddddcc....",
+  "......ceed......",
+  ".....cddddc.....",
+  "....cddccddc....",
+  "...cddc..cddc...",
+  "...cdc....cdc...",
+  "...cdc....cdc...",
+  "..cddc....cddc..",
+  "..cdc......cdc..",
+  ".cddc......cddc.",
+  ".ccc........ccc.",
+];
+const SENTRY_PAL = { c: "#07040f", d: "#23283a", e: "#4a5064", f: "#ff4fd8", g: "#55ffff" };
+
 const CRYSTAL = ["...a...", "..aba..", ".abcba.", "abcccba", ".abcba.", "..aba..", "...a..."];
 const CRYSTAL_PAL = { a: "#2a9fd8", b: "#55ffff", c: "#e6ffff" };
 const CHIP = [".a.a.a.a.", "abbbbbbba", ".bcccccb.", "abcdddcba", ".bcdedcb.", "abcdddcba", ".bcccccb.", "abbbbbbba", ".a.a.a.a."];
@@ -333,6 +358,7 @@ export function buildSprites() {
   s.hunterSwift = [outlined(fromAscii(HUNTER_A, HUNTER_SWIFT_PAL)), outlined(fromAscii(HUNTER_B, HUNTER_SWIFT_PAL))];
   s.hunterSwiftCrouch = outlined(fromAscii(HUNTER_CROUCH, { ...HUNTER_SWIFT_PAL, f: "#ffffff" }));
   s.guardian = outlined(fromAscii(GUARDIAN, GUARDIAN_PAL));
+  s.sentry = outlined(fromAscii(SENTRY, SENTRY_PAL));
   s.crystal = outlined(fromAscii(CRYSTAL, CRYSTAL_PAL));
   s.chip = outlined(fromAscii(CHIP, CHIP_PAL));
   s.heart = fromAscii(HEART, HEART_PAL);

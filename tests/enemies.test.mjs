@@ -141,7 +141,7 @@ test("rapid hunter chases ~1.45x faster and pounces harder than the base hunter"
   assert.ok(ps.crouchTime < pb.crouchTime - 0.04, `rapid crouch is shorter (${ps.crouchTime.toFixed(2)}s vs ${pb.crouchTime.toFixed(2)}s)`);
 });
 
-test("variants appear only in later worlds and the roster stays 42 strong", () => {
+test("variants appear only in later worlds and the roster census is pinned", () => {
   let total = 0;
   const seen = [];
   for (const def of LEVELS) {
@@ -154,17 +154,25 @@ test("variants appear only in later worlds and the roster stays 42 strong", () =
       }
     });
   }
-  assert.equal(total, 42, "variants replace base spawns; no enemy was added or removed");
+  // Census history: 42 through Pass 7 (variants replaced base spawns, net
+  // zero). Round 5 R5-1 deliberately added a new base type — 5 sentries —
+  // for 47; the sentry tiles themselves are pinned in sentry.test.mjs.
+  // R5-7 (World 6) added 15 epilogue spawns for 62, four of them variants.
+  assert.equal(total, 62, "47 through R5-1 + 15 World 6 spawns (R5-7); no other spawn added or removed");
   assert.deepEqual(seen.sort(), [
     "3-2#1:soldier-burst",
     "3-3#1:soldier-burst",
-    "4-1#2:soldier-burst",
+    "4-1#3:soldier-burst",
     "4-2#1:hunter-swift",
     "4-3#2:hunter-swift",
     "4-3#3:soldier-burst",
+    "5-2#10:hunter-swift",
     "5-2#1:soldier-burst",
     "5-2#8:hunter-swift",
-    "5-2#9:hunter-swift",
+    "6-2#4:hunter-swift",
+    "6-2#5:soldier-burst",
+    "6-3#3:hunter-swift",
+    "6-3#4:soldier-burst",
   ]);
 });
 

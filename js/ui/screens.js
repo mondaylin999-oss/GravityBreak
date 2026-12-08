@@ -82,7 +82,7 @@ export function mainMenu(game) {
             game.save.recoveredFromBackup ? "Your save was recovered from backup." : "Your save data was unreadable and has been reset."
           )
         : null,
-      h("div", { class: "small" }, `v1.0 · ${save.progress.chips.length} data chips found · ◆ ${game.save.crystalBalance()} crystals banked · ${save.meta.stamps.length}/15 S-stamps`)
+      h("div", { class: "small" }, `v1.0 · ${save.progress.chips.length} data chips found · ◆ ${game.save.crystalBalance()} crystals banked · ${save.meta.stamps.length}/${LEVELS.length} S-stamps`)
     ),
   };
 }
@@ -301,7 +301,7 @@ export function modesScreen(game) {
       h("div", { class: "small" }, `Trial medals: ${medals} earned (${golds} gold) · Boss Rush: ${M.rush.clears ? `cleared ${M.rush.clears}× · best ${formatTime(M.rush.bestTime)}` : "never cleared"}`),
       h("div", { class: "small" }, `Boss Training: ${pracUnlocked}/3 bosses unlocked${pracBests.length ? ` · fastest clear ${formatTime(Math.min(...pracBests))}` : ""}`),
       h("div", { class: "small" }, echoUnlocked ? `Echo Trials: ${echoClears ? `${echoClears} clears · fastest ${formatTime(Math.min(...echoBests))}` : "unlocked — three gauntlets, no new tricks"}` : "Echo Trials unlock when the story is complete."),
-      h("div", { class: "small" }, storyDone ? `Overdrive: ${ngTotal ? `${ngTotal} level clears at NG+ tempo` : "unlocked — the story again, full kit, hazards +25%"}` : "Overdrive (NG+) unlocks when the story is complete."),
+      h("div", { class: "small" }, storyDone ? `Overdrive: ${ngTotal ? `${ngTotal} level clears at NG+ tempo` : "unlocked — the story again, full kit, hazards + enemies +25%"}` : "Overdrive (NG+) unlocks when the story is complete."),
       h("div", { class: "menu row" }, h("button", { onclick: () => game.show("main") }, "BACK"))
     ),
     back: () => game.show("main"),
@@ -310,9 +310,11 @@ export function modesScreen(game) {
 
 /*
  * NG+ / "Overdrive" (Evolution Pass 10, §7.3): the story again with the
- * full ability kit from level 1 and every hazard at +25% tempo. Unlocked
- * by completing the story; clears are mode records only (modes.ngplus),
- * so story ranks, chips and mastery are never re-farmed here.
+ * full ability kit from level 1 and every hazard at +25% tempo — and,
+ * since Round 5 (R5-5), the enemies at the same tempo (speeds up,
+ * telegraphs never shrink). Unlocked by completing the story; clears
+ * are mode records only (modes.ngplus), so story ranks, chips and
+ * mastery are never re-farmed here.
  */
 export function ngplusScreen(game) {
   const P = game.save.data.progress;
@@ -340,7 +342,7 @@ export function ngplusScreen(game) {
       "div",
       { class: "screen solid" },
       h("h2", {}, "OVERDRIVE — NG+"),
-      h("div", { class: "small" }, "The whole story again with every ability from the start — and every hazard running 25% faster: chase walls, lava, debris, gunships and the electric grid. Clears are recorded here only; story progress is untouched."),
+      h("div", { class: "small" }, "The whole story again with every ability from the start — every hazard running 25% faster: chase walls, lava, debris, gunships and the electric grid. Enemies too: hunters chase and pounce faster, soldiers and sentries fire again sooner — but every aim warning lasts exactly as long as in the story. Clears are recorded here only; story progress is untouched."),
       h("div", { class: "panel scroll" }, list),
       h("div", { class: "menu row" }, h("button", { onclick: () => game.show("modes") }, "BACK"))
     ),
@@ -901,7 +903,7 @@ export function howToPlayScreen(game) {
         line("BOSS RUSH — all three bosses back to back on a single life pool, with a small refill between fights. Fall, and the run ends."),
         line("BOSS TRAINING — practise any boss you have already beaten in the story, as often as you like."),
         line("ENDLESS SURVIVAL — run as far as you can through generated chunks and climb the board. The DAILY RUN gives everyone the same layout each day."),
-        line("OVERDRIVE (NG+) — the whole story again with every ability from the start and every hazard running 25% faster. Unlocks when the story is complete."),
+        line("OVERDRIVE (NG+) — the whole story again with every ability from the start, every hazard running 25% faster, and enemies at the same tempo (hunters quicker, soldiers and sentries firing again sooner; aim warnings unchanged). Unlocks when the story is complete."),
         line("ECHO TRIALS — three gauntlets waiting past the story: flip precision, hazard tempo and a combat arena, each with its own medals. Unlocks when the story is complete.")
       ),
       h("div", { class: "menu row" }, h("button", { onclick: () => game.show("main") }, "BACK"))

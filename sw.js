@@ -60,6 +60,7 @@ const PRECACHE = [
   "js/levels/world3.js",
   "js/levels/world4.js",
   "js/levels/world5.js",
+  "js/levels/world6.js",
   "js/main.js",
   "js/meta.js",
   "js/modes.js",

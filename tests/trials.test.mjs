@@ -33,8 +33,13 @@ test("echo trials list the three gauntlet levels, each a real level with a singl
 test("trials live outside the story levels: the story chain never sees them", async () => {
   const { LEVELS, nextLevelId } = await import("../js/levels/levelManager.js");
   assert.equal(LEVELS.some((d) => d.id.startsWith("T-")), false, "no trial id is in LEVELS");
-  assert.equal(LEVELS.length, 15, "the story still has exactly its 15 levels");
-  assert.equal(nextLevelId("5-3"), null, "the story still ends at 5-3 — no trial follows it");
+  // Story length is data, not balance: Round 5 Slice R5-7 added the
+  // World 6 epilogue (6-1..6-3), so the story has 18 levels and ends
+  // at 6-3. The claim this test guards is unchanged: no trial id is in
+  // the chain and no trial follows any story level.
+  assert.equal(LEVELS.length, 18, "the story has its 18 levels (15 + the World 6 epilogue)");
+  assert.equal(nextLevelId("5-3"), "6-1", "the epilogue chains from the Core — no trial follows it");
+  assert.equal(nextLevelId("6-3"), null, "the story ends at 6-3");
   assert.equal(nextLevelId("T-3"), null, "trials have no next level in the story chain");
 });
 

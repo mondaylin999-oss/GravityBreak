@@ -1,6 +1,7 @@
 import { TILE } from "../config.js";
 import { moveAndCollide } from "../engine/collision.js";
 import { approach, sign } from "../engine/math.js";
+import { NGPLUS_HAZARD_FACTOR } from "./hazards.js";
 
 /*
  * Regular enemies. Each has a telegraph before attacking so the player can react:
@@ -8,6 +9,9 @@ import { approach, sign } from "../engine/math.js";
  *   Soldier  — patrols ledges; stops, aims (laser sight) and fires a bolt.
  *   Hunter   — fast ground robot; crouches before pouncing at the player.
  *   Guardian — floats behind a shield; pulses a gravity wave that flips the player's gravity, then is exposed.
+ *   Sentry   — stationary gun-pod (Round 5, R5-1): tracks the player with a laser sight, locks the
+ *     player's position, then fires one aimed bolt at the locked point — the counterplay is moving
+ *     after the lock (a flip, dash or drop dodges it). It never patrols; gravity settles it in place.
  * Variants (Evolution Pass 7, plan §2.5) remix one behaviour of a base type and
  * appear only in later worlds, after the base type has been taught:
  *   BurstSoldier ("soldier-burst", 'S') — fires a 3-bolt volley instead of one
@@ -385,10 +389,119 @@ export class Guardian extends Enemy {
   }
 }
 
+export class Sentry extends Enemy {
+  constructor(x, y, rng = null) {
+    super(x + 1, y - 2, 14, 18, 3, rng);
+    this.score = 70;
+    // Telegraph/recovery timings as fields, Pass 7 style, so a future
+    // variant can re-tune them without duplicating the state machine.
+    this.aimTime = 0.65;
+    this.coolTime = 1.5;
+    this.range = 210;
+    this.boltSpeed = 175;
+    // The locked firing solution (player centre at the lock beat) and the
+    // live tracking point the renderer draws the sight line to.
+    this.aimX = 0;
+    this.aimY = 0;
+    this.trackX = 0;
+    this.trackY = 0;
+  }
+  sees(scene) {
+    const p = scene.player;
+    if (!p || p.dead) return false;
+    const dx = p.cx - this.cx;
+    const dy = p.cy - this.cy;
+    return Math.hypot(dx, dy) < this.range && scene.lineOfSight(this.cx, this.cy, p.cx, p.cy);
+  }
+  fireBolt(scene) {
+    const dx = this.aimX - this.cx;
+    const dy = this.aimY - this.cy;
+    const d = Math.hypot(dx, dy) || 1;
+    scene.projectiles.spawn({ x: this.cx - 2, y: this.cy - 2, vx: (dx / d) * this.boltSpeed, vy: (dy / d) * this.boltSpeed, w: 5, h: 5, owner: "enemy", kind: "bolt", life: 2.4 });
+    scene.sfx("enemyShot");
+  }
+  update(dt, scene) {
+    this.baseUpdate(dt);
+    const p = scene.player;
+    // Stationary: horizontal velocity always bleeds off (knockback can
+    // still shove it), gravity settles it onto its floor via walk().
+    this.vx = approach(this.vx, 0, 800 * dt);
+    if (this.stun <= 0) {
+      switch (this.state) {
+        case "idle":
+          // Cap the idle clock just past the re-engage gate: an idle sentry
+          // has no time-dependent behaviour beyond it, and an unbounded clock
+          // would make every search node near a dormant sentry distinct.
+          if (this.stateTime > 0.4) this.stateTime = 0.4;
+          if (this.stateTime > 0.35 && this.sees(scene)) {
+            this.trackX = p.cx;
+            this.trackY = p.cy;
+            this.setState("aim");
+          }
+          break;
+        case "aim": {
+          this.facing = sign(p.cx - this.cx) || this.facing;
+          this.trackX = p.cx;
+          this.trackY = p.cy;
+          if (this.stateTime > this.aimTime) {
+            // LOCK: the shot goes to where the player is *now*. Any move
+            // after this beat — flip, dash, drop — dodges it cleanly.
+            this.aimX = p.cx;
+            this.aimY = p.cy;
+            this.trackX = this.aimX;
+            this.trackY = this.aimY;
+            this.fireBolt(scene);
+            this.setState("cool");
+          }
+          break;
+        }
+        case "cool":
+          if (this.stateTime > this.coolTime) this.setState("idle");
+          break;
+      }
+    }
+    this.walk(dt, scene);
+  }
+}
+
+/* ------------------------------------------------------------------ NG+ / "Overdrive" (§7.3, R5-5)
+ * The enemy half of the NG+ tempo. Pass 10 scaled the hazard block only
+ * (ngPlusHazards), leaving NG+ enemies byte-identical to the story run;
+ * this is the matching scaling for a freshly created enemy, under the
+ * same one-function discipline and the same fairness rule: speeds
+ * multiply by NGPLUS_HAZARD_FACTOR, rates divide by it, and warning
+ * telegraphs never shrink — aim/freeze/telegraph times are fairness,
+ * not difficulty (the Pass 10 doctrine). Concretely:
+ *   - chaseSpeed / pounceSpeed ×F — the Hunter family moves faster.
+ *   - coolTime ÷F — Soldiers, BurstSoldiers and Sentries cycle back
+ *     onto the player sooner (the debris-interval ÷F analogue).
+ *   - aimTime is NOT scaled: it is the laser-sight telegraph itself, so
+ *     it keeps its story duration exactly, as do HP, contact damage,
+ *     score, and the Hunter's crouch/recover windows.
+ *   - Drone and Guardian expose none of the Pass-7 tuning fields —
+ *     their behaviours are single hardcoded telegraphs (the 0.45 s dive
+ *     wind-up, the 0.8 s pulse charge) — so they pass through unchanged.
+ * Pure like ngPlusHazards: the input instance is never mutated (a scaled
+ * clone is returned), and the scene and the verification bots share this
+ * one function, so the evidence measures the shipped scaling.
+ */
+export function ngPlusEnemy(e) {
+  if (!e) return e;
+  const F = NGPLUS_HAZARD_FACTOR;
+  const out = Object.create(Object.getPrototypeOf(e));
+  Object.assign(out, e);
+  if (typeof out.chaseSpeed === "number") out.chaseSpeed = e.chaseSpeed * F;
+  if (typeof out.pounceSpeed === "number") out.pounceSpeed = e.pounceSpeed * F;
+  if (typeof out.coolTime === "number") out.coolTime = e.coolTime / F;
+  return out;
+}
+
 export function createEnemy(type, x, y, rng = null) {
   switch (type) {
     case "drone":
       return new Drone(x, y, rng);
+    case "sentry":
+      return new Sentry(x, y, rng);
     case "soldier":
       return new Soldier(x, y, rng);
     case "soldier-burst":
